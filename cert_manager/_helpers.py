@@ -7,7 +7,7 @@ from functools import wraps
 from requests.exceptions import HTTPError
 
 # Compared in lower case against the keys of request headers and data before they are logged
-SENSITIVE_KEYS = {"authorization", "client_secret", "clientsecret", "passphrase", "password"}
+SENSITIVE_KEYS = {"authorization", "client_secret", "clientsecret", "newpassword", "p12", "passphrase", "password"}
 
 
 def redact(value):
@@ -27,6 +27,22 @@ def redact(value):
     if isinstance(value, list):
         return [redact(val) for val in value]
     return value
+
+
+def reject_unknown(names, valid, hint=""):
+    """Raise a ValueError for any name that the API does not have.
+
+    The API might ignore it without an error, and for example return everything instead of what matches a filter. That
+    is dangerous if the results are certificates that are about to be revoked.
+
+    Args:
+        names: The names that were provided
+        valid: The names that the API has
+        hint: Anything to add to the error message
+    """
+    unknown = sorted(set(names) - set(valid))
+    if unknown:
+        raise ValueError(f"Unknown parameters: {', '.join(unknown)}.  Valid ones are {', '.join(sorted(valid))}.{hint}")
 
 
 def traffic_log(traffic_logger=None):
@@ -49,6 +65,10 @@ def traffic_log(traffic_logger=None):
             # Make sure traffic_logger was set correctly
             if not isinstance(traffic_logger, logging.Logger):
                 raise Exception("traffic_log: No logging.Logger instance provided")
+
+            # Decoding a large response takes a while, so don't do that if nothing will be logged
+            if not traffic_logger.isEnabledFor(logging.DEBUG):
+                return func(*args, **kwargs)
 
             # Try to get rid of surrounding underscores and then upcase function name
             func_name = func.__name__
@@ -90,7 +110,9 @@ def traffic_log(traffic_logger=None):
             if result:
                 traffic_logger.debug(f"Result code: {result.status_code}")
                 traffic_logger.debug(f"Result headers: {result.headers}")
-                traffic_logger.debug(f"Text result: {result.text}")
+                # This would read all of a response that is meant to be read in parts
+                if not kwargs.get("stream"):
+                    traffic_logger.debug(f"Text result: {result.text}")
             return result
         return log_traffic
     return decorator
@@ -182,3 +204,7 @@ class RevokedError(Exception):
 
 class CustomFieldsError(Exception):
     """Exception when custom fields do not have correct data."""
+
+
+class CreationResponseError(Exception):
+    """Serve as a generic Exception indicating that something was created, but the response does not contain its ID."""

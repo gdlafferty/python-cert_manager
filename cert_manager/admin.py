@@ -1,28 +1,32 @@
 """Define the cert_manager.admin.Admin class."""
 
 import logging
-import re
-
-from requests.exceptions import HTTPError
 
 from ._endpoint import Endpoint
+from ._helpers import CreationResponseError
 
 LOGGER = logging.getLogger(__name__)
 
 
-class AdminCreationResponseError(Exception):
+class AdminCreationResponseError(CreationResponseError):
     """An error (other than HTTPError) occurred while processing Admin Creation API response."""
 
 
 class Admin(Endpoint):
-    """Query the Sectigo Cert Manager REST API for Admin data."""
+    """Query the Sectigo Cert Manager REST API for Admin data.
 
-    def __init__(self, client, api_version="v1"):
+    Sectigo documents "v2" of this API for *all*, *find*, *create*, *get*, *update*, and *delete*, and only "v1" for all
+    others. These always use that version, whichever one is provided.
+    """
+
+    PAGED_VERSION = "v2"
+
+    def __init__(self, client, api_version="v2"):
         """Initialize the class.
 
         Args:
             client: An instantiated cert_manager.Client object
-            api_version: The API version to use; the default is "v1"
+            api_version: The API version to use; the default is "v2"
         """
         super().__init__(client=client, endpoint="/admin", api_version=api_version)
 
@@ -41,11 +45,22 @@ class Admin(Endpoint):
         if (self._admins) and (not force):
             return self._admins
 
-        result = self._client.get(self._api_url)
-
-        self._admins = result.json()
+        self._admins = self._find(self._api_url)
 
         return self._admins
+
+    def find(self, **kwargs):
+        """Return a list of admins matching the given parameters from Sectigo.
+
+        Args:
+            kwargs: Any of page, size, sort, and filter, which is an expression such as "role=RAO_SSL" or a list of
+                them. See https://scm.devx.sectigo.com/reference/list-admin-users
+                "v1" has position instead of page, and a parameter for each field instead of filter
+
+        Returns:
+            A list of dictionaries representing the admins that match the given parameters
+        """
+        return self._find(self._api_url, **kwargs)
 
     def create(self, login, email, forename, surname, password, credentials, **kwargs):  # noqa: PLR0913,PLR0917
         """Create a new administrator.
@@ -80,33 +95,10 @@ class Admin(Endpoint):
         for key, value in kwargs.items():
             data[key] = value
 
-        try:
+        with self._explain_errors():
             result = self._client.post(self._api_url, data=data)
-        except HTTPError as exc:
-            status_code = exc.response.status_code
-            if status_code == self._capture_err_code:
-                err_response = exc.response.json()
-                raise ValueError(err_response["description"]) from exc
-            raise exc
 
-        # for status >= 400, HTTPError is raised
-        if result.status_code != self._expected_code:
-            raise AdminCreationResponseError(f"Unexpected HTTP status {result.status_code}")
-        try:
-            loc = result.headers["Location"]
-            admin_id = re.search(r"/([0-9]+)$", loc)[1]
-        # result.headers lookup fails
-        except KeyError as exc:
-            raise AdminCreationResponseError(
-                "Response does not include a Location header"
-            ) from exc
-        # re.search does not match, at all or the first group
-        except (TypeError, IndexError) as exc:
-            raise AdminCreationResponseError(
-                f"Did not find an Admin ID in Response Location URL: {loc}"
-            ) from exc
-
-        return {"id": int(admin_id)}
+        return self._created_id(result, AdminCreationResponseError)
 
     def get(self, admin_id):
         """Return a dictionary of admin information.
@@ -128,22 +120,130 @@ class Admin(Endpoint):
         Returns:
             A list of dictionaries representing the IDPs
         """
-        url = self._url("idp")
+        url = self._version_url("v1", "idp")
         result = self._client.get(url)
 
         return result.json()
 
-    def delete(self, admin_id):
+    def get_roles(self, for_edit=None):
+        """Return a list of the roles that you can assign to other admins.
+
+        Args:
+            for_edit: Boolean on whether to return the roles for editing another admin
+
+        Returns:
+            A list of names, such as "RAO_SSL"
+        """
+        params = None if for_edit is None else {"isForEdit": str(bool(for_edit)).lower()}
+
+        return self._client.get(self._version_url("v1", "roles"), params=params).json()
+
+    def get_privileges(self, roles):
+        """Return a list of the privileges that you can assign to other admins.
+
+        Args:
+            roles: The role that the other admin has, or a list of them. See *get_roles*
+
+        Returns:
+            A list of dictionaries containing the *name* and *description* of each privilege
+        """
+        return self._client.get(self._version_url("v1", "privileges"), params={"role": roles}).json()
+
+    def get_password_state(self):
+        """Return the state of your own password. This is available for Standard and API admins.
+
+        Returns:
+            A dictionary containing the *state* and *expirationDate* of the password
+        """
+        return self._client.get(self._version_url("v1", "password")).json()
+
+    def change_password(self, new_password, current_password=None):
+        """Change your own password. This is available for Standard and API admins.
+
+        If the client uses a password, it will use the new one from now on.
+
+        Args:
+            new_password: The new password, which has to comply with the password policy
+            current_password: The current password. This is only needed if the client does not use a password itself
+
+        Returns:
+            Boolean indicating update success or failure
+        """
+        uses_password = "password" in self._client.headers
+        if current_password is None and not uses_password:
+            raise ValueError("Argument 'current_password' is required, because this client does not use a password")
+
+        headers = None if current_password is None else {"password": current_password}
+        with self._explain_errors():
+            result = self._client.post(
+                self._version_url("v1", "changepassword"), headers=headers, data={"newPassword": new_password}
+            )
+        if uses_password:
+            self._client.set_password(new_password)
+
+        return result.ok
+
+    def send_email_confirmation(self, admin_id):
+        """Send a message with a code for *confirm_email* to the address of an admin.
+
+        Args:
+            admin_id: The ID of the admin
+
+        Returns:
+            Boolean indicating success or failure
+        """
+        with self._explain_errors():
+            result = self._client.post(self._version_url("v1", admin_id, "send-email-confirmation"))
+
+        return result.ok
+
+    def confirm_email(self, admin_id, code):
+        """Confirm the address of an admin.
+
+        Args:
+            admin_id: The ID of the admin
+            code: The code of 6 digits that *send_email_confirmation* sent, as a string
+
+        Returns:
+            Boolean indicating success or failure
+        """
+        with self._explain_errors():
+            result = self._client.post(self._version_url("v1", admin_id, "confirm-email"), data={"code": code})
+
+        return result.ok
+
+    def unlink_from_template(self, admin_id):
+        """Stop managing an IdP admin through an IdP template.
+
+        Args:
+            admin_id: The ID of the admin
+
+        Returns:
+            Boolean indicating success or failure
+        """
+        with self._explain_errors():
+            result = self._client.put(self._version_url("v1", admin_id, "unlink"))
+
+        return result.ok
+
+    def delete(self, admin_id, replacing_requester_id=None):
         """Delete an admin.
 
         Args:
             admin_id: The ID of the admin to delete
+            replacing_requester_id: The ID of the admin who becomes the requester of the certificates that the deleted
+                one requested; requires "v2". If this is not provided, the requester does not change
 
         Returns:
             Boolean indicating deletion success or failure
         """
+        params = None
+        if replacing_requester_id is not None:
+            if not self._is_paged:
+                raise ValueError(f"replacing_requester_id requires Admin(client, api_version='{self.PAGED_VERSION}')")
+            params = {"replacingRequesterId": replacing_requester_id}
         url = self._url(str(admin_id))
-        result = self._client.delete(url)
+        result = self._client.delete(url, params=params)
 
         return result.ok
 
@@ -162,13 +262,7 @@ class Admin(Endpoint):
             data[key] = value
         url = self._url(str(admin_id))
 
-        try:
+        with self._explain_errors():
             result = self._client.put(url, data=data)
-        except HTTPError as exc:
-            status_code = exc.response.status_code
-            if status_code == self._capture_err_code:
-                err_response = exc.response.json()
-                raise ValueError(err_response["description"]) from exc
-            raise exc
 
         return result.ok

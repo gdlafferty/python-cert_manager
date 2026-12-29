@@ -4,15 +4,16 @@
 # pylint: disable=no-member
 
 from functools import wraps
+from unittest import mock
 
 import responses
 from requests.exceptions import HTTPError
-from responses.matchers import json_params_matcher
+from responses.matchers import json_params_matcher, query_param_matcher
 from testtools import TestCase
 
-from cert_manager.acme import ACMEAccount, ACMEAccountCreationResponseError
+from cert_manager.acme import ACMEAccount, ACMEAccountCreationResponseError, UniversalACMEAccount
 
-from .lib.testbase import ClientFixture
+from .lib.testbase import APITestCase, ClientFixture
 
 
 class TestACMEAccount(TestCase):  # pylint: disable=too-few-public-methods
@@ -186,7 +187,7 @@ class TestAll(TestACMEAccount):
         responses.matchers.query_string_matcher = False
         responses.add(responses.GET, self.api_url, json=self.error_response, status=404)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, acme.all, self.org_id)
 
         # Verify all the query information
@@ -200,7 +201,7 @@ class TestAll(TestACMEAccount):
         responses.matchers.query_string_matcher = False
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         acme.all(self.org_id)
         data = acme.all(self.org_id)
 
@@ -219,7 +220,7 @@ class TestAll(TestACMEAccount):
         responses.matchers.query_string_matcher = False
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         acme.all(self.org_id, force=True)
         data = acme.all(self.org_id, force=True)
 
@@ -234,13 +235,29 @@ class TestAll(TestACMEAccount):
 
     def test_need_org_id(self):
         """Raise an exception without an org_id parameter."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         self.assertRaises(TypeError, acme.all)
+
+    @responses.activate
+    def test_cached_per_organization(self):
+        """Return the accounts of the requested organization, not of the one that was requested first."""
+        for org_id in (1, 2):
+            responses.add(
+                responses.GET, self.api_url, json=[{"organizationId": org_id}],
+                match=[query_param_matcher({"organizationId": org_id, "size": 200, "position": 0})],
+            )
+
+        acme = ACMEAccount(client=self.client, api_version="v1")
+        for org_id in (1, 2, 1):
+            self.assertEqual(acme.all(org_id), [{"organizationId": org_id}])
+
+        self.assertEqual(len(responses.calls), 2)
 
 
 def _test_find_test_factory(params=None):
     params = params or {}
-    params_to_api = ACMEAccount._find_params_to_api
+    # Only "v1" can search for the status
+    params_to_api = {**ACMEAccount._find_params_to_api, "status": "status"}
     api_params = {
         params_to_api[k]: params[k]
         for k in params
@@ -262,7 +279,7 @@ def _test_find_test_factory(params=None):
         responses.add(
             responses.GET, self.api_url, json=valid_response, status=200,
         )
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         data = list(acme.find(self.org_id, **params))
 
         # Verify all the query information
@@ -311,10 +328,8 @@ class TestFind(TestACMEAccount):
 
     def test_need_org_id(self):
         """Raise an exception without an org_id parameter."""
-        acme = ACMEAccount(client=self.client)
-        # We need to wrap this all crazy because it now returns an iterator
-        result = acme.find()  # pylint:disable=no-value-for-parameter
-        self.assertRaises(TypeError, result.__next__)
+        acme = ACMEAccount(client=self.client, api_version="v1")
+        self.assertRaises(TypeError, acme.find)
 
 
 class TestGet(TestACMEAccount):
@@ -322,7 +337,7 @@ class TestGet(TestACMEAccount):
 
     def test_need_acme_id(self):
         """Raise an exception without an acme_id parameter."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         self.assertRaises(TypeError, acme.get)
 
     @responses.activate
@@ -335,7 +350,7 @@ class TestGet(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.GET, api_url, json=valid_response, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         data = acme.get(acme_id)
 
         self.assertEqual(len(responses.calls), 1)
@@ -352,7 +367,7 @@ class TestGet(TestACMEAccount):
         responses.add(responses.GET, api_url, json=self.error_response,
                       status=404)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, acme.get, acme_id)
 
 
@@ -388,7 +403,7 @@ class TestCreate(TestACMEAccount):
 
     def test_need_params(self):
         """Raise an exception when called without required parameters."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         # missing name, acme_server, org_id
         self.assertRaises(TypeError, acme.create)
         # missing acme_server, org_id
@@ -405,7 +420,7 @@ class TestCreate(TestACMEAccount):
                       match=[json_params_matcher(request_params)],
                       status=201)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         response = acme.create(*args)
 
         self.assertEqual(response, {"id": acme_id})
@@ -419,7 +434,7 @@ class TestCreate(TestACMEAccount):
                       match=[json_params_matcher(request_params)],
                       status=400)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, acme.create, *args)
 
@@ -433,7 +448,7 @@ class TestCreate(TestACMEAccount):
                       match=[json_params_matcher(request_params)],
                       status=200)  # unexpected status
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(ACMEAccountCreationResponseError, acme.create,
                           *args)
@@ -449,7 +464,7 @@ class TestCreate(TestACMEAccount):
                       match=[json_params_matcher(request_params)],
                       status=201)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(ACMEAccountCreationResponseError, acme.create,
                           *args)
@@ -465,7 +480,7 @@ class TestCreate(TestACMEAccount):
                       match=[json_params_matcher(request_params)],
                       status=201)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(ACMEAccountCreationResponseError, acme.create,
                           *args)
@@ -490,7 +505,7 @@ class TestUpdate(TestACMEAccount):
 
     def test_need_params(self):
         """Raise an exception when called without required parameters."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         # missing acme_id, name
         self.assertRaises(TypeError, acme.create)
         # missing name
@@ -505,7 +520,7 @@ class TestUpdate(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.PUT, api_url, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         response = acme.update(acme_id, new_name)
 
         self.assertEqual(True, response)
@@ -519,7 +534,7 @@ class TestUpdate(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.PUT, api_url, status=400)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, acme.update, acme_id, new_name)
 
@@ -529,7 +544,7 @@ class TestDelete(TestACMEAccount):
 
     def test_need_params(self):
         """Raise an exception when called without required parameters."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         # missing acme_id
         self.assertRaises(TypeError, acme.delete)
 
@@ -542,7 +557,7 @@ class TestDelete(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, status=204)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         response = acme.delete(acme_id)
 
         self.assertEqual(True, response)
@@ -556,7 +571,7 @@ class TestDelete(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, status=400)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, acme.delete, acme_id)
 
@@ -589,7 +604,7 @@ class TestAddDomains(TestACMEAccount):
 
     def test_need_params(self):
         """Raise an exception when called without required parameters or domains argument is not a list."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         # missing acme_id, domains
         self.assertRaises(TypeError, acme.add_domains)
         # missing domains
@@ -604,7 +619,7 @@ class TestAddDomains(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.POST, api_url, json=resp, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         response = acme.add_domains(acme_id, req_domains)
 
         self.assertEqual(response, resp)
@@ -617,7 +632,7 @@ class TestAddDomains(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.POST, api_url, status=400)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, acme.add_domains, acme_id, req_domains)
 
@@ -627,7 +642,7 @@ class TestRemoveDomains(TestACMEAccount):
 
     def test_need_params(self):
         """Raise an exception when called without required parameters or domains argument is not a list."""
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         # missing acme_id, domains
         self.assertRaises(TypeError, acme.remove_domains)
         # missing domains
@@ -642,7 +657,7 @@ class TestRemoveDomains(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, json=resp, status=200)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
         response = acme.remove_domains(acme_id, req_domains)
 
         self.assertEqual(response, resp)
@@ -655,6 +670,145 @@ class TestRemoveDomains(TestACMEAccount):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, status=400)
 
-        acme = ACMEAccount(client=self.client)
+        acme = ACMEAccount(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, acme.remove_domains, acme_id, req_domains)
+
+    @responses.activate
+    def test_uses_client(self):
+        """Go through the client, which is what sets the timeout and replaces an OAuth2 token before it expires."""
+        api_url = f"{self.get_acme_account_url(1234)}/domains"
+        responses.add(responses.DELETE, api_url, json={})
+
+        with mock.patch.object(self.client, "delete", wraps=self.client.delete) as delete:
+            ACMEAccount(client=self.client, api_version="v1").remove_domains(1234, ["example.com"])
+
+        delete.assert_called_once_with(api_url, data={"domains": [{"name": "example.com"}]})
+
+
+class TestVersion2(TestACMEAccount):
+    """Test the methods whose requests differ in version 2 of the API."""
+
+    def setUp(self):
+        """Initialize the class."""
+        super().setUp()
+
+        self.acme = ACMEAccount(client=self.client, api_version="v2")
+
+    @responses.activate
+    def test_domains(self):
+        """Use the same URL to add and remove domains."""
+        api_url = f"{self.get_acme_account_url(1234, api_version='v2')}/domain"
+        for method in (responses.POST, responses.DELETE):
+            responses.add(method, api_url, json={}, match=[json_params_matcher({"domains": [{"name": "example.com"}]})])
+
+        self.assertEqual(self.acme.add_domains(1234, ["example.com"]), {})
+        self.assertEqual(self.acme.remove_domains(1234, ["example.com"]), {})
+
+    @responses.activate
+    def test_create(self):
+        """Leave out the EV details, which this version does not have."""
+        api_url = self.get_api_url(api_version="v2")
+        data = {"name": "a", "acmeServer": "https://acme.example.com", "organizationId": 5}
+        responses.add(
+            responses.POST, api_url, status=201, headers={"Location": f"{api_url}/12"},
+            match=[json_params_matcher(data)],
+        )
+
+        self.assertEqual(self.acme.create("a", "https://acme.example.com", 5), {"id": 12})
+
+    def test_arguments_of_other_version(self):
+        """Raise an exception instead of letting the API ignore an argument."""
+        older = ACMEAccount(client=self.client, api_version="v1")
+
+        self.assertRaisesRegex(ValueError, "v1", self.acme.create, "a", "b", 5, ev_details={"a": "b"})
+        self.assertRaisesRegex(ValueError, "v2", older.create, "a", "b", 5, cert_validation_type="OV")
+        self.assertRaisesRegex(ValueError, "v2", older.create, "a", "b", 5, validation_id="12")
+
+    def test_bad_find(self):
+        """Raise an exception immediately for arguments that would return the wrong results."""
+        for kwargs in ({"status": "Valid"}, {"nme": "a"}, {"size": 201}, {"size": 0}):
+            self.assertRaises(ValueError, self.acme.find, 5, **kwargs)
+
+
+class TestLists(APITestCase):
+    """Test the lists that accounts have."""
+
+    @responses.activate
+    def test_every_result(self):
+        """Request the next position until there are no more results, and rename the arguments."""
+        for name, path in (("clients", "client"), ("domains", "domain")):
+            url = f"{self.base_url}/acme/v2/account/12/{path}"
+            for position, count in ((0, 200), (200, 7)):
+                responses.add(
+                    responses.GET, url, json=[{"id": position + num} for num in range(count)],
+                    match=[query_param_matcher({"size": 200, "position": position})],
+                )
+            # Use the documented version for these even if another one was requested
+            for version in ("v1", "v2"):
+                method = getattr(ACMEAccount(client=self.client, api_version=version), f"list_{name}")
+                self.assertEqual([result["id"] for result in method(12)], list(range(207)))
+                self.assertRaises(ValueError, method, 12, size=201)
+                self.assertRaises(ValueError, method, 12, nme="a")
+
+    @responses.activate
+    def test_names(self):
+        """Use the name that each argument has in the API."""
+        url = f"{self.base_url}/acme/v2/account/12/client"
+        expected = {"userAgent": "certbot", "status": ["valid", "new"], "size": 200, "position": 0}
+        responses.add(responses.GET, url, json=[], match=[query_param_matcher(expected)])
+
+        clients = ACMEAccount(client=self.client).list_clients(12, user_agent="certbot", status=["valid", "new"])
+        self.assertEqual(list(clients), [])
+
+    @responses.activate
+    def test_servers(self):
+        """Read the servers by page."""
+        responses.add(
+            responses.GET, f"{self.base_url}/acme/v2/server", json=[{"url": "https://acme.example.com"}],
+            match=[query_param_matcher({"size": 200, "page": 0, "filter": "certValidationType=OV"})],
+        )
+        acme = ACMEAccount(client=self.client)
+
+        self.assertEqual(len(list(acme.list_servers(filter="certValidationType=OV"))), 1)
+        self.assertRaises(ValueError, acme.list_servers, position=0)
+
+
+class TestUniversal(APITestCase):
+    """Test the class for universal accounts."""
+
+    def setUp(self):
+        """Initialize the class."""
+        super().setUp()
+
+        self.acme = UniversalACMEAccount(client=self.client)
+        self.url = f"{self.base_url}/acme/v1/pca/account"
+
+    @responses.activate
+    def test_create(self):
+        """Return the ID of the new account."""
+        responses.add(responses.POST, self.url, status=201, headers={"Location": f"{self.url}/12"})
+
+        self.assertEqual(self.acme.create("a", "https://acme.example.com", 5, "Servers"), {"id": 12})
+        self.assertEqual(self.sent(), {
+            "name": "a", "acmeServer": "https://acme.example.com", "organizationId": 5, "profileName": "Servers",
+        })
+
+    @responses.activate
+    def test_find(self):
+        """Search the universal accounts, which cannot have a validation type."""
+        responses.add(
+            responses.GET, self.url, json=[{"id": 12}],
+            match=[query_param_matcher({"organizationId": 5, "name": "a", "size": 200, "position": 0})],
+        )
+
+        self.assertEqual(list(self.acme.find(5, name="a")), [{"id": 12}])
+        self.assertRaises(ValueError, self.acme.find, 5, cert_validation_type="OV")
+        self.assertRaises(ValueError, self.acme.list_clients, 12, contacts="a@example.com")
+
+    @responses.activate
+    def test_deactivate_client(self):
+        """Escape the ID of the client."""
+        responses.add(responses.PUT, f"{self.url}/12/client/a%2Fb", status=204)
+
+        self.assertTrue(self.acme.deactivate_client(12, "a/b"))

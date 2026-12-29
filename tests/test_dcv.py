@@ -41,7 +41,7 @@ class TestInit(TestDcv):
     def test_param(self):
         """Change the URL if api_version is passed as a parameter."""
         # Set a new version
-        version = "v3"
+        version = "v2"
         api_url = f"{self.cfixt.base_url}/dcv/{version}/validation?position=0&size=10&expiresIn=30&department=some_id"
 
         # Setup the mocked response
@@ -111,7 +111,7 @@ class TestSearch(TestDcv):
             responses.GET, self.api_url, json=self.valid_response, status=HTTPStatus.OK
         )
 
-        dcv = DomainControlValidation(client=self.client)
+        dcv = DomainControlValidation(client=self.client, api_version="v1")
         data = dcv.search(**self.params)
 
         # Verify all the query information
@@ -133,7 +133,7 @@ class TestSearch(TestDcv):
             status=HTTPStatus.BAD_REQUEST,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, domain.search, **self.params)
 
         # Verify all the query information
@@ -166,7 +166,7 @@ class TestGetValidationStatus(TestDcv):
             responses.POST, self.api_url, json=self.valid_response, status=HTTPStatus.OK
         )
 
-        dcv = DomainControlValidation(client=self.client)
+        dcv = DomainControlValidation(client=self.client, api_version="v1")
         data = dcv.get_validation_status(**self.params)
 
         # Verify all the query information
@@ -191,7 +191,7 @@ class TestGetValidationStatus(TestDcv):
             status=HTTPStatus.BAD_REQUEST,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(ValueError, domain.get_validation_status, **self.params)
 
         # Verify all the query information
@@ -209,7 +209,7 @@ class TestGetValidationStatus(TestDcv):
             status=HTTPStatus.INTERNAL_SERVER_ERROR,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, domain.get_validation_status, **self.params)
 
         # Verify all the query information
@@ -241,7 +241,7 @@ class TestStartValidationCname(TestDcv):
             responses.POST, self.api_url, json=self.valid_response, status=HTTPStatus.OK
         )
 
-        dcv = DomainControlValidation(client=self.client)
+        dcv = DomainControlValidation(client=self.client, api_version="v1")
         data = dcv.start_validation_cname(**self.params)
 
         # Verify all the query information
@@ -266,7 +266,7 @@ class TestStartValidationCname(TestDcv):
             status=HTTPStatus.BAD_REQUEST,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(ValueError, domain.start_validation_cname, **self.params)
 
         # Verify all the query information
@@ -284,7 +284,7 @@ class TestStartValidationCname(TestDcv):
             status=HTTPStatus.INTERNAL_SERVER_ERROR,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, domain.start_validation_cname, **self.params)
 
         # Verify all the query information
@@ -317,7 +317,7 @@ class TestSubmitValidationCname(TestDcv):
             responses.POST, self.api_url, json=self.valid_response, status=HTTPStatus.OK
         )
 
-        dcv = DomainControlValidation(client=self.client)
+        dcv = DomainControlValidation(client=self.client, api_version="v1")
         data = dcv.submit_validation_cname(**self.params)
 
         # Verify all the query information
@@ -342,7 +342,7 @@ class TestSubmitValidationCname(TestDcv):
             status=HTTPStatus.BAD_REQUEST,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(ValueError, domain.submit_validation_cname, **self.params)
 
         # Verify all the query information
@@ -360,7 +360,7 @@ class TestSubmitValidationCname(TestDcv):
             status=HTTPStatus.INTERNAL_SERVER_ERROR,
         )
 
-        domain = DomainControlValidation(client=self.client)
+        domain = DomainControlValidation(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, domain.submit_validation_cname, **self.params)
 
         # Verify all the query information
@@ -375,7 +375,7 @@ class TestVersion3Methods(TestDcv):
         """Initialize the class."""
         super().setUp()
 
-        self.dcv = DomainControlValidation(client=self.client)
+        self.dcv = DomainControlValidation(client=self.client, api_version="v1")
         self.v3_url = f"{self.cfixt.base_url}/dcv/v3/validation"
 
     @responses.activate
@@ -407,3 +407,30 @@ class TestVersion3Methods(TestDcv):
 
         self.assertRaisesRegex(ValueError, "Bad domain", self.dcv.submit_validation_txt, "a.com")
         self.assertRaises(HTTPError, self.dcv.submit_validation_txt, "a.com")
+
+    @responses.activate
+    def test_no_content(self):
+        """Return an empty dictionary if the response has no body."""
+        responses.add(responses.POST, f"{self.v3_url}/delete", status=204)
+
+        self.assertEqual(self.dcv.delete_validation("a.com"), {})
+
+    @responses.activate
+    def test_sync(self):
+        """Send the flag as a parameter, and only if it was provided."""
+        responses.add(responses.POST, f"{self.v3_url}/sync", json={"status": "VALIDATED"})
+        for force in (None, True, False):
+            self.assertEqual(self.dcv.sync_validation("a.com", force=force), {"status": "VALIDATED"})
+
+        self.assertEqual(
+            [call.request.url.removeprefix(self.v3_url) for call in responses.calls],
+            ["/sync", "/sync?force=true", "/sync?force=false"],
+        )
+
+    @responses.activate
+    def test_bulk(self):
+        """Send every domain in one request."""
+        responses.add(responses.POST, f"{self.v3_url}/submit-bulk/domain/persistent-txt", json={})
+        self.dcv.submit_validation_persistent_txt_bulk(domain for domain in ("a.com", "b.com"))
+
+        self.assertEqual(json.loads(responses.calls[-1].request.body), {"domains": ["a.com", "b.com"]})

@@ -131,9 +131,13 @@ class Client:  # pylint: disable=too-many-instance-attributes
         # Require keys if cert_auth is True or raise a KeyError
         self._session.cert = (self._user_crt_file, self._user_key_file)
 
+        # Sectigo added hosts just for certificate auth in SCM 26.12 (for example certauth.hard.cert-manager.com), and
+        # will stop accepting certificates on the original ones in a future release
+        cert_uri = re.sub(r"//(?!certauth\.)((?:[\w-]+\.)?cert-manager\.com)", r"//certauth.\1", base_url)
         # Warn about using /api instead of /private/api if doing certificate auth
-        if not re.search("/private", self._base_url):
-            cert_uri = re.sub("/api", "/private/api", self._base_url)
+        if not re.search("/private", cert_uri):
+            cert_uri = re.sub("/api", "/private/api", cert_uri)
+        if cert_uri != base_url:
             LOGGER.warning("base URI should probably be %s due to certificate auth", cert_uri)
 
     def _password_login(self, username,password):
@@ -149,6 +153,15 @@ class Client:  # pylint: disable=too-many-instance-attributes
         self._headers.update({
             "password": self._password
         })
+
+    def set_password(self, password):
+        """Use a different password for all subsequent requests.
+
+        Args:
+            password: The password with which to login
+        """
+        self._password = password
+        self.add_headers({"password": password})
 
     def _oauth2_login(
         self,
@@ -303,54 +316,79 @@ class Client:  # pylint: disable=too-many-instance-attributes
         return result
 
     @traffic_log(traffic_logger=LOGGER)
-    def post(self, url, headers=None, data=None):
+    def post(self, url, headers=None, data=None, params=None, stream=None):
         """Submit a POST request to the provided URL and data.
 
         Args:
             url: A URL to query
             headers: A dictionary with any extra headers to add to the request
             data: A dictionary with the data to use for the body of the POST
+            params: A dictionary with any parameters to add to the request URL
+            stream: Boolean on whether to leave the body of the response to be read in parts; the default is the setting
+                of the session
         Returns:
             A requests.Response object received as a response
         """
         self._ensure_token()
-        result = self._session.post(url, json=data, headers=headers, timeout=self._timeout)
+        result = self._session.post(
+            url, json=data, headers=headers, params=params, stream=stream, timeout=self._timeout
+        )
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
         return result
 
     @traffic_log(traffic_logger=LOGGER)
-    def put(self, url, headers=None, data=None):
+    def put(self, url, headers=None, data=None, params=None):
         """Submit a PUT request to the provided URL and data.
 
         Args:
             url: A URL to query
             headers: A dictionary with any extra headers to add to the request
             data: A dictionary with the data to use for the body of the PUT
+            params: A dictionary with any parameters to add to the request URL
         Returns:
             A requests.Response object received as a response
         """
         self._ensure_token()
-        result = self._session.put(url, json=data, headers=headers, timeout=self._timeout)
+        result = self._session.put(url, json=data, headers=headers, params=params, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
         return result
 
     @traffic_log(traffic_logger=LOGGER)
-    def delete(self, url, headers=None, data=None):
+    def patch(self, url, headers=None, data=None):
+        """Submit a PATCH request to the provided URL and data.
+
+        Args:
+            url: A URL to query
+            headers: A dictionary with any extra headers to add to the request
+            data: A dictionary with the data to use for the body of the PATCH
+        Returns:
+            A requests.Response object received as a response
+        """
+        self._ensure_token()
+        result = self._session.patch(url, json=data, headers=headers, timeout=self._timeout)
+        # Raise an exception if the return code is in an error range
+        result.raise_for_status()
+
+        return result
+
+    @traffic_log(traffic_logger=LOGGER)
+    def delete(self, url, headers=None, data=None, params=None):
         """Submit a DELETE request to the provided URL.
 
         Args:
             url: A URL to query
             headers: A dictionary with any extra headers to add to the request
             data: A dictionary with the data to use for the body of the DELETE
+            params: A dictionary with any parameters to add to the request URL
         Returns:
             A requests.Response object received as a response
         """
         self._ensure_token()
-        result = self._session.delete(url, json=data, headers=headers, timeout=self._timeout)
+        result = self._session.delete(url, json=data, headers=headers, params=params, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 

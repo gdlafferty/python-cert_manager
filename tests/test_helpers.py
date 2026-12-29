@@ -222,7 +222,9 @@ class TestRedact(TestCase):
         """Mask sensitive values at any depth, regardless of case, without changing the original."""
         data = {"login": "bob", "Password": "hunter2", "items": [{"client_secret": "abc", "id": 1}]}
 
-        self.assertEqual(redact(data), {"login": "bob", "Password": "***", "items": [{"client_secret": "***", "id": 1}]})
+        self.assertEqual(
+            redact(data), {"login": "bob", "Password": "***", "items": [{"client_secret": "***", "id": 1}]}
+        )
         self.assertEqual(data["Password"], "hunter2")
 
     def test_other_types(self):

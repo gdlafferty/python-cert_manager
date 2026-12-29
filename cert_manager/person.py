@@ -1,52 +1,72 @@
 """Define the cert_manager.person.Person class."""
 
+import base64
 import logging
 from urllib.parse import quote
 
 from ._endpoint import Endpoint
-from ._helpers import paginate
+from ._helpers import reject_unknown
 
 LOGGER = logging.getLogger(__name__)
 
 
 class Person(Endpoint):
-    """Query the Sectigo Cert Manager REST API for Person data."""
+    """Query the Sectigo Cert Manager REST API for Person data.
 
-    def __init__(self, client, api_version="v1"):
+    Sectigo documents "v3" of this API, except for invitations, for which it is "v2". An older version is only used by
+    *list*, *find*, *get*, *create*, *update*, and *delete*. All others always use the documented version.
+    """
+
+    PAGED_VERSION = "v3"
+    INVITATION_VERSION = "v2"
+
+    # The arguments that describe a person, and the names that these have in the API
+    _FIELDS = {
+        "first_name": "firstName",
+        "middle_name": "middleName",
+        "last_name": "lastName",
+        "email": "email",
+        "validation_type": "validationType",
+        "org_id": "organizationId",
+        "phone": "phone",
+        "common_name": "commonName",
+        "secondary_emails": "secondaryEmails",
+        "eppn": "eppn",
+        "upn": "upn",
+    }
+
+    def __init__(self, client, api_version="v3"):
         """Initialize the class.
 
         Args:
             client: An instantiated cert_manager.Client object
-            api_version: The API version to use; the default is "v1"
+            api_version: The API version to use; the default is "v3"
         """
         super().__init__(client=client, endpoint="/person", api_version=api_version)
 
-    @paginate
     def list(self, **kwargs):
         """Return a list of people in sectigo.
 
-        The 'size' and 'position' parameters passed as arguments to this function will be used
-        by the pagination wrapper to page through results.  All other filtering parameters can be
-        referenced at:
-        https://sectigo.com/knowledge-base/detail/SCM-Sectigo-Certificate-Manager-REST-API/kA01N000000XDkE
-
         Args:
-            kwargs: A dictionary of arguments to pass to the API
+            kwargs: A dictionary of arguments to pass to the API. The *size* argument sets how many people are requested
+                at a time, and *page* sets which of these to start with. The only other arguments are *sort* and
+                *filter*, which is an expression such as "commonName?smith" or a list of them. The available fields
+                are at: https://scm.devx.sectigo.com/reference/list-persons
+                For older versions, the first result is set by *position*, and each field has an argument of its own
 
         Returns:
-            iter: An iterator object is returned to cycle through the certificates
+            iter: An iterator object is returned to cycle through the people
         """
-        result = self._client.get(self._api_url, params=kwargs)
-        return result.json()
+        return self._list(self._api_url, **kwargs)
 
     def find(self, email):
-        """Return a list of people with the given email from the Sectigo API.
+        """Return the ID of the person with the given email from the Sectigo API.
 
         Args:
             email: The email address for which we are searching
 
         Returns:
-            list: A list of dictionaries representing the people found
+            dict: A dictionary containing the *personId*
         """
         quoted_email = quote(email)
 
@@ -69,6 +89,21 @@ class Person(Endpoint):
         result = self._client.get(url)
         return result.json()
 
+    def _person_data(self, **kwargs):
+        """Validate the details of a person and return the matching API fields."""
+        # An argument with another name was ignored before, so for example a middle name could be missing unnoticed
+        reject_unknown(kwargs, self._FIELDS)
+        data = {field: kwargs.get(arg) for arg, field in self._FIELDS.items()}
+        if not self._is_paged:
+            return data
+
+        # "v1" constructs this if it is missing, but this version requires it
+        if data["commonName"] is None:
+            names = [data["firstName"], data["middleName"], data["lastName"]]
+            data["commonName"] = " ".join(name for name in names if name) or None
+
+        return {field: value for field, value in data.items() if value is not None}
+
     def create(self, **kwargs) -> dict:
         """Create a person.
 
@@ -76,13 +111,14 @@ class Person(Endpoint):
             kwargs: A dictionary of arguments to pass to the API.
             Allowed fields are:
                 first_name: The person's first name
-                middleName: The person's middle name
+                middle_name: The person's middle name
                 last_name: The person's last name
                 email: The person's e-mail
                 validation_type: Person's validation type. Values: [STANDARD, HIGH]
                 org_id: The ID of the organization in which to enroll the certificate
                 phone: The person's phone number
                 common_name: The person's common name. If ommited, constructed from person's full name
+                    Note: "v2" requires this
                 secondary_emails: The person's secondary e-mail(s)
                 eppn: The person's EPPN
                 upn: The person's UPN (User Principal Name)
@@ -90,25 +126,7 @@ class Person(Endpoint):
         Returns:
             dict: A dict containing the 'personId' of the created person
         """
-        # Retrieve all the arguments
-        email = kwargs.get("email")
-        phone = kwargs.get("phone")
-        secondary_emails = kwargs.get("secondary_emails", None)
-        first_name = kwargs.get("first_name")
-        middle_name = kwargs.get("middle_name")
-        last_name = kwargs.get("last_name")
-        common_name = kwargs.get("common_name")
-        org_id = kwargs.get("org_id")
-        validation_type = kwargs.get("validation_type")
-        eppn = kwargs.get("eppn")
-        upn = kwargs.get("upn")
-
-        data = {
-            "firstName": first_name, "middleName": middle_name, "lastName": last_name, "email": email,
-            "validationType": validation_type, "organizationId": org_id, "phone": phone,
-            "commonName": common_name, "secondaryEmails": secondary_emails, "eppn": eppn, "upn": upn,
-        }
-        result = self._client.post(self.api_url, data=data)
+        result = self._client.post(self.api_url, data=self._person_data(**kwargs))
         # Sectigo api returns the created person's location in a header
         created_id = result.headers.get("Location").split("/")[-1]
 
@@ -123,37 +141,20 @@ class Person(Endpoint):
             Allowed fields are:
                 person_id: The person's ID
                 first_name: The person's first name
-                middleName: The person's middle name
+                middle_name: The person's middle name
                 last_name: The person's last name
                 email: The person's e-mail
                 validation_type: Person's validation type. Values: [STANDARD, HIGH]
                 org_id: The ID of the organization in which to enroll the certificate
                 phone: The person's phone number
                 common_name: The person's common name. If ommited, constructed from person's full name
+                    Note: "v2" requires this
                 secondary_emails: The person's secondary e-mail(s)
                 eppn: The person's EPPN
                 upn: The person's UPN (User Principal Name)
         """
-        # Retrieve all the arguments
-        person_id = kwargs.get("person_id")
-        email = kwargs.get("email")
-        phone = kwargs.get("phone")
-        secondary_emails = kwargs.get("secondary_emails", None)
-        first_name = kwargs.get("first_name")
-        middle_name = kwargs.get("middle_name")
-        last_name = kwargs.get("last_name")
-        common_name = kwargs.get("common_name")
-        org_id = kwargs.get("org_id")
-        validation_type = kwargs.get("validation_type")
-        eppn = kwargs.get("eppn")
-        upn = kwargs.get("upn")
-
-        data = {
-            "firstName": first_name, "middleName": middle_name, "lastName": last_name, email: "email",
-            "validationType": validation_type, "organizationId": org_id, "phone": phone,
-            "commonName": common_name, "secondaryEmails": secondary_emails, "eppn": eppn, "upn": upn,
-        }
-        self._client.put(self._url(str(person_id)), data=data)
+        person_id = kwargs.pop("person_id", None)
+        self._client.put(self._url(str(person_id)), data=self._person_data(**kwargs))
 
     def delete(self, **kwargs):
         """Delete a person.
@@ -165,3 +166,62 @@ class Person(Endpoint):
         """
         person_id = kwargs.get("person_id")
         self._client.delete(self._url(str(person_id)))
+
+    def import_key(self, person_id, p12, password=None, custom_fields=None):
+        """Store the private key of a client certificate that was not issued through SCM.
+
+        Args:
+            person_id: The ID of the person that the certificate is for
+            p12: The contents of a PKCS#12 file that contains the certificate and its private key. If this is a string
+                instead of bytes, it has to be encoded as Base64 already
+            password: The password of the PKCS#12 file
+            custom_fields: A list of dictionaries containing the *name* and *value* of a custom field
+
+        Returns:
+            A dictionary containing the *id* of the certificate, which the methods of *SMIME* use as *cert_id*
+        """
+        if not isinstance(p12, str):
+            p12 = base64.b64encode(p12).decode("ascii")
+
+        data = {"p12": p12, "password": password, "customFields": custom_fields}
+        data = {key: value for key, value in data.items() if value is not None}
+        url = self._version_url(self.PAGED_VERSION, person_id, "import-key")
+
+        return self._client.post(url, data=data).json()
+
+    def list_invitation_endpoints(self, person_id):
+        """Return a list of the enrollment forms that a person can be invited to.
+
+        Args:
+            person_id: The person's ID
+
+        Returns:
+            A list of dictionaries containing the *id*, *name*, and *url* of each form
+        """
+        return self._client.get(self._version_url(self.INVITATION_VERSION, person_id, "invitation", "endpoint")).json()
+
+    def list_invitation_accounts(self, person_id, endpoint_id):
+        """Return a list of the accounts of an enrollment form that a person can be invited to.
+
+        Args:
+            person_id: The person's ID
+            endpoint_id: The *id* that *list_invitation_endpoints* returned for the form
+
+        Returns:
+            A list of dictionaries containing the *id*, *name*, and *profiles* of each account
+        """
+        url = self._version_url(
+            self.INVITATION_VERSION, person_id, "invitation", "endpoint", endpoint_id, "account"
+        )
+
+        return self._client.get(url).json()
+
+    def send_invitation(self, person_id, account_id=None) -> None:
+        """Send a message to a person with a link to an enrollment form.
+
+        Args:
+            person_id: The person's ID
+            account_id: The *id* that *list_invitation_accounts* returned for the account to use
+        """
+        url = self._version_url(self.INVITATION_VERSION, person_id, "invitation", "send")
+        self._client.post(url, data={} if account_id is None else {"accountId": account_id})

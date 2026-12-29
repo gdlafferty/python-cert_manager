@@ -18,7 +18,7 @@ from testtools import TestCase
 
 from cert_manager.client import DEFAULT_TIMEOUT, Client
 
-from .lib.testbase import ClientFixture
+from .lib.testbase import APITestCase, ClientFixture
 
 
 class TestClient(TestCase):  # pylint: disable=too-few-public-methods
@@ -192,6 +192,27 @@ class TestInit(TestClient):
             KeyError, Client, login_uri=self.cfixt.login_uri, username=self.cfixt.username,
             password=self.cfixt.password, cert_auth=True, user_crt_file=self.cfixt.user_crt_file,
         )
+
+    def test_cert_auth_url(self):
+        """Recommend the host and path that accept client certificates, unless they are already in use."""
+        def login(base_url):
+            Client(
+                base_url=base_url, login_uri="uri", username="user", cert_auth=True, user_crt_file="crt",
+                user_key_file="key",
+            )
+
+        for base_url, expected in (
+            ("https://cert-manager.com/api", "https://certauth.cert-manager.com/private/api"),
+            ("https://hard.cert-manager.com/private/api", "https://certauth.hard.cert-manager.com/private/api"),
+            ("https://certs.example.com/api", "https://certs.example.com/private/api"),
+        ):
+            with self.assertLogs("cert_manager.client", level="WARNING") as logs:
+                login(base_url)
+            self.assertIn(f" {expected} ", logs.output[0])
+
+        for base_url in ("https://certauth.eu.cert-manager.com/private/api", "https://certs.example.com/private/api"):
+            with self.assertNoLogs("cert_manager.client", level="WARNING"):
+                login(base_url)
 
     def test_oauth2_defaults(self):
         """Set OAuth2 defaults and add bearer token authorization header."""
@@ -647,3 +668,37 @@ class TestDelete(TestClient):
         # Still make sure it actually did a query and received a result
         self.assertEqual(len(responses.calls), 1)
         self.assertEqual(responses.calls[0].request.url, self.test_url)
+
+
+class TestRequests(APITestCase):
+    """Test the parts of a request that only some methods have."""
+
+    @responses.activate
+    def test_params(self):
+        """Add the parameters to the URL."""
+        url = f"{self.base_url}/test"
+        for name in ("post", "put", "delete"):
+            responses.add(name.upper(), url)
+            getattr(self.client, name)(url, params={"force": "true"})
+            self.assertEqual(responses.calls[-1].request.url, f"{url}?force=true")
+
+    @responses.activate
+    def test_patch(self):
+        """Send the data as JSON, and raise an exception for an error."""
+        url = f"{self.base_url}/test"
+        responses.add(responses.PATCH, url, json={"a": 1})
+        responses.add(responses.PATCH, url, status=404)
+
+        self.assertEqual(self.client.patch(url, data={"a": 1}).json(), {"a": 1})
+        self.assertEqual(self.sent(), {"a": 1})
+        self.assertRaises(HTTPError, self.client.patch, url, data={"a": 1})
+
+    @responses.activate
+    def test_set_password(self):
+        """Use the new password from now on."""
+        responses.add(responses.GET, f"{self.base_url}/test")
+        self.client.set_password("n3w")
+        self.client.get(f"{self.base_url}/test")
+
+        self.assertEqual(responses.calls[0].request.headers["password"], "n3w")
+        self.assertEqual(self.client.headers["password"], "n3w")

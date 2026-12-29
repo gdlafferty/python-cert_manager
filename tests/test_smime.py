@@ -7,6 +7,7 @@ import json
 
 import responses
 from requests import HTTPError
+from responses.matchers import query_param_matcher
 from testtools import TestCase
 
 from cert_manager._helpers import PendingError, RevokedError
@@ -44,8 +45,8 @@ class TestInit(TestSMIME):
 
         # Check all the internal values
         self.assertEqual(end._client, self.client)
-        self.assertEqual(end._api_version, self.api_version)
-        self.assertEqual(end._api_url, self.api_url)
+        self.assertEqual(end._api_version, "v3")
+        self.assertEqual(end._api_url, f"{self.cfixt.base_url}{self.ep_path}/v3")
 
     def test_version(self):
         """Parameters should be set correctly inside the class with a custom version."""
@@ -74,7 +75,7 @@ class TestList(TestSMIME):
         ]
         responses.add(responses.GET, test_url, json=test_result, status=200)
 
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         result = smime.list()
 
         # Verify all the query information
@@ -106,7 +107,7 @@ class TestListByEmail(TestSMIME):
     @responses.activate
     def test_defaults(self):
         """Raise an exception when no email is passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.list_by_email)
 
     @responses.activate
@@ -115,7 +116,7 @@ class TestListByEmail(TestSMIME):
         # Setup the mocked response
         responses.add(responses.GET, self.test_url, json=self.test_result, status=200)
 
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         result = smime.list_by_email(email=self.test_email)
 
         # Verify all the query information
@@ -133,7 +134,7 @@ class TestListByEmail(TestSMIME):
         responses.add(responses.GET, self.test_url, json={}, status=404)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, smime.list_by_email, email=self.test_email)
 
         # Verify all the query information
@@ -185,7 +186,7 @@ class TestEnroll(TestSMIME):
 
     def test_defaults(self):
         """Raise an exception when no params are passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.enroll)
 
     @responses.activate
@@ -200,7 +201,7 @@ class TestEnroll(TestSMIME):
         responses.add(responses.POST, self.test_url, body=self.test_result, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         resp = smime.enroll(
             cert_type_name=self.test_ct_name, csr=self.test_csr, term=self.test_term, org_id=self.test_org,
             email=self.test_email, first_name=self.test_first_name, last_name=self.test_last_name,
@@ -225,7 +226,7 @@ class TestEnroll(TestSMIME):
 
         ct_name = "BadCert(SSL)"
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(
             Exception, smime.enroll, cert_type_name=ct_name, csr=self.test_csr,
             term=self.test_term, org_id=self.test_org, email=self.test_email,
@@ -247,7 +248,7 @@ class TestEnroll(TestSMIME):
 
         term = 1095
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(
             Exception, smime.enroll, cert_type_name=self.test_ct_name, csr=self.test_csr,
             term=term, org_id=self.test_org, email=self.test_email,
@@ -269,7 +270,7 @@ class TestEnroll(TestSMIME):
         responses.add(responses.POST, self.test_url, json=self.test_result, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         resp = smime.enroll(
             cert_type_name=self.test_ct_name, csr=self.test_csr,
             term=self.test_term, org_id=self.test_org, email=self.test_email,
@@ -298,7 +299,7 @@ class TestCollect(TestSMIME):
 
     def test_defaults(self):
         """Raise an exception when no certificate id is passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.collect)
 
     @responses.activate
@@ -308,7 +309,7 @@ class TestCollect(TestSMIME):
         responses.add(responses.GET, self.test_url, body=self.test_cert, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         resp = smime.collect(cert_id=self.test_id)
 
         # Verify all the query information
@@ -318,7 +319,7 @@ class TestCollect(TestSMIME):
 
     def test_no_cert_id(self):
         """Raise a ValueError exception if no cert_id is passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.collect, None)
 
     @responses.activate
@@ -329,7 +330,7 @@ class TestCollect(TestSMIME):
         responses.add(responses.GET, self.test_url, body=body, status=400)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(PendingError, smime.collect, self.test_id)
 
         # Verify all the query information
@@ -344,7 +345,7 @@ class TestCollect(TestSMIME):
         responses.add(responses.GET, self.test_url, body=body, status=400)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(RevokedError, smime.collect, self.test_id)
 
         # Verify all the query information
@@ -358,7 +359,7 @@ class TestCollect(TestSMIME):
         responses.add(responses.GET, self.test_url, json={}, status=400)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, smime.collect, self.test_id)
 
         # Verify all the query information
@@ -384,7 +385,7 @@ class TestRenew(TestSMIME):
 
     def test_defaults(self):
         """Should raise an exception when no params are passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.renew)
 
     def test_bad_params(self):
@@ -393,7 +394,7 @@ class TestRenew(TestSMIME):
         responses.add(responses.POST, self.test_serial_url, json=self.test_serial_data, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.renew, order_num='123456789', serial_num='987654321')
 
     @responses.activate
@@ -403,7 +404,7 @@ class TestRenew(TestSMIME):
         responses.add(responses.POST, self.test_order_url, json=self.test_order_data, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         data = smime.renew(order_num='123456789')
 
         # Verify all the query information
@@ -418,7 +419,7 @@ class TestRenew(TestSMIME):
         responses.add(responses.POST, self.test_serial_url, json=self.test_serial_data, status=200)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         data = smime.renew(serial_num='987654321')
 
         # Verify all the query information
@@ -442,7 +443,7 @@ class TestReplace(TestSMIME):
 
     def test_defaults(self):
         """Raise an exception when no params are passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.replace)
 
     @responses.activate
@@ -452,7 +453,7 @@ class TestReplace(TestSMIME):
         responses.add(responses.POST, self.test_url, body='', status=204)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         smime.replace(
             cert_id=self.test_cert_id, csr=self.test_csr,
         )
@@ -474,7 +475,7 @@ class TestRevoke(TestSMIME):
 
     def test_defaults(self):
         """Raise an exception when no params are passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.revoke)
 
     @responses.activate
@@ -484,7 +485,7 @@ class TestRevoke(TestSMIME):
         responses.add(responses.POST, self.test_url, body='', status=204)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         smime.revoke(
             cert_id=self.test_cert_id, reason="Beacause",
         )
@@ -495,13 +496,13 @@ class TestRevoke(TestSMIME):
 
     def test_no_cert_id(self):
         """Raise a ValueError exception if no cert_id is passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.revoke, None)
 
     def test_no_reason(self):
         """Raise a ValueError exception if the reason is left empty."""
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.revoke, self.test_cert_id)
 
     @responses.activate
@@ -511,7 +512,7 @@ class TestRevoke(TestSMIME):
         responses.add(responses.POST, self.test_url, json={}, status=404)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, smime.revoke, cert_id=self.test_cert_id, reason="Because")
 
         # Verify all the query information
@@ -531,7 +532,7 @@ class TestRevokeByEmail(TestSMIME):
 
     def test_defaults(self):
         """Raise an exception when no params are passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(Exception, smime.revoke_by_email)
 
     @responses.activate
@@ -541,7 +542,7 @@ class TestRevokeByEmail(TestSMIME):
         responses.add(responses.POST, self.test_url, body='', status=204)
 
         # Call the function
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         smime.revoke_by_email(
             email=self.test_email, reason="Beacause",
         )
@@ -552,13 +553,13 @@ class TestRevokeByEmail(TestSMIME):
 
     def test_no_email(self):
         """Raise a ValueError exception if no email is passed."""
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.revoke_by_email, "")
 
     def test_no_reason(self):
         """Raise a ValueError exception if the reason is left empty."""
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(ValueError, smime.revoke_by_email, self.test_email)
 
     @responses.activate
@@ -568,9 +569,129 @@ class TestRevokeByEmail(TestSMIME):
         responses.add(responses.POST, self.test_url, json={}, status=404)
 
         # Call the function, expecting an exception
-        smime = SMIME(client=self.client)
+        smime = SMIME(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, smime.revoke_by_email, email=self.test_email, reason="Because")
 
         # Verify all the query information
         self.assertEqual(len(responses.calls), 1)
         self.assertEqual(responses.calls[0].request.url, self.test_url)
+
+
+class TestReasonLength(TestSMIME):
+    """Test the limit on the length of a reason."""
+
+    @responses.activate
+    def test_limit(self):
+        """Accept a reason of exactly 512 characters, and nothing longer."""
+        responses.add(responses.POST, f"{self.api_url}/revoke/order/12", status=204)
+        responses.add(responses.POST, f"{self.api_url}/revoke", status=204)
+
+        smime = SMIME(client=self.client, api_version="v1")
+        for method, target in ((smime.revoke, 12), (smime.revoke_by_email, "a@example.org")):
+            self.assertEqual(method(target, "x" * 512), {})
+            self.assertRaises(ValueError, method, target, "x" * 513)
+
+
+class TestVersion3(TestSMIME):
+    """Test the methods whose requests differ in version 3 of the API."""
+
+    @responses.activate
+    def test_urls(self):
+        """Use the version that each request is documented for."""
+        smime = SMIME(client=self.client, api_version="v3")
+        for http_method, path, method, kwargs in (
+            (responses.GET, "v2/collect/12", smime.collect, {"cert_id": 12}),
+            (responses.GET, "v3/byPersonEmail/a%2Bb%40example.org", smime.list_by_email, {"email": "a+b@example.org"}),
+            (responses.POST, "v3/revoke/12", smime.revoke, {"cert_id": 12, "reason": "Leaked"}),
+            (responses.POST, "v2/renew/order/34", smime.renew, {"order_num": "34"}),
+        ):
+            url = f"{self.cfixt.base_url}/smime/{path}"
+            responses.add(http_method, url, json=[])
+            method(**kwargs)
+            self.assertEqual(responses.calls[-1].request.url, url)
+
+    @responses.activate
+    def test_enroll(self):
+        """Leave out anything that was not provided."""
+        url = f"{self.cfixt.base_url}/smime/v3"
+        responses.add(responses.GET, f"{url}/types", json=[{"id": 3, "name": "Example", "terms": [365]}])
+        responses.add(responses.GET, f"{url}/customFields", json=[])
+        responses.add(responses.POST, f"{url}/enroll", json={"id": 12, "backendCertId": "34"})
+        args = {"cert_type_name": "Example", "csr": "CSR\n", "term": 365, "org_id": 5, "email": "fry@example.org"}
+
+        self.assertEqual(SMIME(client=self.client).enroll(**args), {"id": 12, "backendCertId": "34"})
+        self.assertEqual(json.loads(responses.calls[-1].request.body), {
+            "certType": 3, "csr": "CSR", "term": 365, "orgId": 5, "email": "fry@example.org",
+        })
+        self.assertRaises(ValueError, SMIME(client=self.client, api_version="v1").enroll, comments="CHG123")
+
+    def test_unknown_argument(self):
+        """Raise an exception for a misspelled argument in every version."""
+        for version in ("v1", "v3"):
+            smime = SMIME(client=self.client, api_version=version)
+            self.assertRaisesRegex(ValueError, "middleName", smime.enroll, middleName="J.")
+            self.assertRaisesRegex(ValueError, "revoked", smime.replace, cert_id="34", csr="CSR", revoked=False)
+
+    def test_wrong_id(self):
+        """Refuse a string, which is how the ID was stored that older versions used for the same methods."""
+        smime = SMIME(client=self.client)
+        for cert_id in ("1234", None):
+            self.assertRaises(ValueError, smime.collect, cert_id)
+            self.assertRaises(ValueError, smime.revoke, cert_id, "Leaked")
+
+    @responses.activate
+    def test_collect(self):
+        """Send the format as a parameter, and return bytes for the binary one."""
+        url = f"{self.cfixt.base_url}/smime/v2/collect"
+        for path, cert_format, body in (("12", "pem", "PEM"), ("order/34", "bin", b"\x30\x82\xff")):
+            responses.add(
+                responses.GET, f"{url}/{path}", body=body, match=[query_param_matcher({"format": cert_format})]
+            )
+        smime = SMIME(client=self.client)
+
+        self.assertEqual(smime.collect(12, "pem"), "PEM")
+        self.assertEqual(smime.collect_by_backend_id("34", "bin"), b"\x30\x82\xff")
+        self.assertRaises(ValueError, smime.collect, 12, "docx")
+        self.assertRaises(ValueError, SMIME(client=self.client, api_version="v1").collect, 12, "pem")
+
+    @responses.activate
+    def test_collect_errors(self):
+        """Tell a pending certificate from a revoked one, and both from any other problem."""
+        url = f"{self.cfixt.base_url}/smime/v2/collect/order/34"
+        for code, error in ((-183, PendingError), (-192, RevokedError), (-16, HTTPError)):
+            responses.upsert(responses.GET, url, json={"code": code}, status=400)
+            self.assertRaises(error, SMIME(client=self.client).collect_by_backend_id, "34")
+
+        # A proxy does not respond with JSON
+        responses.upsert(responses.GET, url, body="<html>Bad Gateway</html>", status=502)
+        self.assertRaises(HTTPError, SMIME(client=self.client).collect_by_backend_id, "34")
+
+    @responses.activate
+    def test_get_p12(self):
+        """Return the contents of the file, and check the encryption type before requesting it."""
+        responses.add(responses.POST, f"{self.cfixt.base_url}/smime/v3/keystore/12", body=b"\x30\x82\xff")
+        smime = SMIME(client=self.client)
+
+        self.assertEqual(smime.get_p12(12, "secret", "AES256-SHA256"), b"\x30\x82\xff")
+        self.assertEqual(
+            json.loads(responses.calls[0].request.body), {"passphrase": "secret", "encryptionType": "AES256-SHA256"}
+        )
+        self.assertRaises(ValueError, smime.get_p12, 12, "secret", "RC4")
+
+    @responses.activate
+    def test_reason_code(self):
+        """Send the reason code with every way to revoke a certificate, but not to an older version."""
+        base = f"{self.cfixt.base_url}/smime"
+        smime = SMIME(client=self.client)
+        for method, target, path in (
+            (smime.revoke, 12, "v3/revoke/12"), (smime.revoke_by_backend_id, "34", "v2/revoke/order/34"),
+            (smime.revoke_by_serial, "00AB", "v3/revoke/serial/00AB"), (smime.revoke_by_email, "a@b.c", "v3/revoke"),
+        ):
+            responses.add(responses.POST, f"{base}/{path}", status=204)
+            self.assertEqual(method(target, "Leaked", reason_code=1), {})
+            self.assertEqual(json.loads(responses.calls[-1].request.body)["reasonCode"], "1")
+            self.assertRaises(ValueError, method, target, "Leaked", reason_code=2)
+
+        older = SMIME(client=self.client, api_version="v1")
+        self.assertRaises(ValueError, older.revoke, "34", "Leaked", reason_code=1)
+        self.assertRaises(ValueError, older.revoke_by_email, "a@b.c", "Leaked", reason_code=1)

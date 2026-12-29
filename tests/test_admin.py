@@ -11,7 +11,7 @@ from testtools import TestCase
 
 from cert_manager.admin import Admin, AdminCreationResponseError
 
-from .lib.testbase import ClientFixture
+from .lib.testbase import APITestCase, ClientFixture
 
 
 class TestAdmin(TestCase):  # pylint: disable=too-few-public-methods
@@ -65,13 +65,14 @@ class TestInit(TestAdmin):
     def test_defaults(self):
         """Parameters should be set correctly inside the class using defaults."""
         # Setup the mocked response
-        responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
+        api_url = f"{self.cfixt.base_url}/admin/v2"
+        responses.add(responses.GET, api_url, json=self.valid_response, status=200)
 
         admin = Admin(client=self.client)
 
         # Verify all the query information
         self.assertEqual(len(responses.calls), 1)
-        self.assertEqual(responses.calls[0].request.url, self.api_url)
+        self.assertEqual(responses.calls[0].request.url, f"{api_url}?size=200&page=0")
 
         self.assertEqual(admin._admins, self.valid_response)
 
@@ -103,7 +104,7 @@ class TestInit(TestAdmin):
         # Setup the mocked response
         responses.add(responses.GET, self.api_url, json=self.error_response, status=400)
 
-        self.assertRaises(HTTPError, Admin, client=self.client)
+        self.assertRaises(HTTPError, Admin, client=self.client, api_version="v1")
 
         # Verify all the query information
         self.assertEqual(len(responses.calls), 1)
@@ -119,7 +120,7 @@ class TestAll(TestAdmin):
         # Setup the mocked response, refrain from matching the query string
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         data = admin.all()
 
         # Verify all the query information
@@ -136,7 +137,7 @@ class TestAll(TestAdmin):
         # Setup the mocked response, refrain from matching the query string
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         data = admin.all(force=True)
 
         # Verify all the query information
@@ -157,7 +158,7 @@ class TestGet(TestAdmin):
         """Raise an exception without an admin_id parameter."""
         # Setup the mocked response when class is initialized
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         self.assertRaises(TypeError, admin.get)
 
     @responses.activate
@@ -172,7 +173,7 @@ class TestGet(TestAdmin):
         # Setup the mocked response
         responses.add(responses.GET, api_url, json=self.valid_individual_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         data = admin.get(admin_id)
 
         self.assertEqual(len(responses.calls), 2)
@@ -191,7 +192,7 @@ class TestGet(TestAdmin):
         # Setup the mocked response
         responses.add(responses.GET, api_url, status=404)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, admin.get, admin_id)
 
 
@@ -208,7 +209,7 @@ class TestGetIdps(TestAdmin):
 
         responses.add(responses.GET, api_url, json=self.valid_idp_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         data = admin.get_idps()
 
         # Verify all the query information
@@ -218,6 +219,14 @@ class TestGetIdps(TestAdmin):
         self.assertEqual(len(responses.calls), 2)
         self.assertEqual(responses.calls[1].request.url, api_url)
         self.assertEqual(data, self.valid_idp_response)
+
+    @responses.activate
+    def test_other_version(self):
+        """Use the only version that has this, whichever version the object was created for."""
+        responses.add(responses.GET, f"{self.cfixt.base_url}/admin/v2", json=self.valid_response, status=200)
+        responses.add(responses.GET, f"{self.api_url}/idp", json=self.valid_idp_response, status=200)
+
+        self.assertEqual(Admin(client=self.client, api_version="v2").get_idps(), self.valid_idp_response)
 
         responses.add(responses.GET, self.api_url, json=self.error_response, status=400)
 
@@ -231,7 +240,7 @@ class TestGetIdps(TestAdmin):
 
         responses.add(responses.GET, api_url, json=self.error_response, status=400)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, admin.get_idps)
 
@@ -245,7 +254,7 @@ class TestCreate(TestAdmin):
         # Setup the mocked response when class is initialized
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         # Not going to check every permutation of missing parameters,
         # but verify that something is required
         self.assertRaises(TypeError, admin.create)
@@ -260,7 +269,7 @@ class TestCreate(TestAdmin):
         location = f"{self.api_url}/{str(admin_id)}"
         responses.add(responses.POST, self.api_url, headers={"Location": location}, status=201)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         post_data = {
             "login": "user1@example.com",
             "email": "user1@example.com",
@@ -287,7 +296,7 @@ class TestCreate(TestAdmin):
         location = f"{self.api_url}/{str(admin_id)}"
         responses.add(responses.POST, self.api_url, headers={"Location": location}, status=201)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         post_data = {
             "login": "user1@example.com",
             "email": "user1@example.com",
@@ -312,7 +321,7 @@ class TestCreate(TestAdmin):
         responses.add(responses.POST, self.api_url, json=self.error_response,
                       status=400)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         create_args = {
             "login": "user1@example.com",
@@ -333,7 +342,7 @@ class TestCreate(TestAdmin):
         responses.add(responses.POST, self.api_url, json=self.error_response,
                       status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         create_args = {
             "login": "user1@example.com",
@@ -353,7 +362,7 @@ class TestCreate(TestAdmin):
         # Setup the mocked response
         responses.add(responses.POST, self.api_url, status=201)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         create_args = {
             "login": "user1@example.com",
@@ -373,7 +382,7 @@ class TestCreate(TestAdmin):
         # Setup the mocked response
         responses.add(responses.POST, self.api_url, headers={"Location": "not a url"}, status=201)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         create_args = {
             "login": "user1@example.com",
@@ -395,7 +404,7 @@ class TestDelete(TestAdmin):
         # Setup the mocked response when class is initialized
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         # missing admin_id
         self.assertRaises(TypeError, admin.delete)
 
@@ -411,7 +420,7 @@ class TestDelete(TestAdmin):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, status=204)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         response = admin.delete(admin_id)
 
         self.assertEqual(True, response)
@@ -428,7 +437,7 @@ class TestDelete(TestAdmin):
         # Setup the mocked response
         responses.add(responses.DELETE, api_url, status=404)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         self.assertRaises(HTTPError, admin.delete, admin_id)
 
@@ -442,7 +451,7 @@ class TestUpdate(TestAdmin):
         # Setup the mocked response when class is initialized
         responses.add(responses.GET, self.api_url, json=self.valid_response, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         # missing admin_id
         self.assertRaises(TypeError, admin.update)
 
@@ -458,7 +467,7 @@ class TestUpdate(TestAdmin):
         # Setup the mocked response
         responses.add(responses.PUT, api_url, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
         response = admin.update(admin_id)
 
         self.assertEqual(True, response)
@@ -475,7 +484,7 @@ class TestUpdate(TestAdmin):
         # Setup the mocked response
         responses.add(responses.PUT, api_url, status=200)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         post_data = {
             "forename": "Test1",
@@ -498,8 +507,87 @@ class TestUpdate(TestAdmin):
         # Setup the mocked response
         responses.add(responses.PUT, api_url, json=self.error_response, status=400)
 
-        admin = Admin(client=self.client)
+        admin = Admin(client=self.client, api_version="v1")
 
         update_args = {"email": "user1@example.com"}  # This malformed email would return an error from the API
 
         self.assertRaises(ValueError, admin.update, admin_id, **update_args)
+
+
+class TestVersion2(APITestCase):
+    """Test the methods that were added for version 2 of the API, and those that only version 1 has."""
+
+    def setUp(self):
+        """Initialize the class."""
+        super().setUp()
+
+        self.url = f"{self.base_url}/admin"
+        with responses.RequestsMock() as mock:
+            for version in ("v1", "v2"):
+                mock.add(responses.GET, f"{self.url}/{version}", json=[{"id": 1}])
+            self.v1 = Admin(client=self.client, api_version="v1")
+            self.admin = Admin(client=self.client)
+
+    @responses.activate
+    def test_change_password(self):
+        """Use the new password for the requests that follow."""
+        responses.add(responses.POST, f"{self.url}/v1/changepassword", status=204)
+        responses.add(responses.GET, f"{self.url}/v1/password", json={"state": "ACTIVE"})
+
+        self.assertTrue(self.admin.change_password("n3w"))
+        self.assertEqual(self.sent(), {"newPassword": "n3w"})
+        self.assertEqual(self.admin.get_password_state(), {"state": "ACTIVE"})
+        self.assertEqual([call.request.headers["password"] for call in responses.calls], ["test_password", "n3w"])
+
+    @responses.activate
+    def test_change_password_rejected(self):
+        """Keep using the current password if the new one is not accepted."""
+        responses.add(responses.POST, f"{self.url}/v1/changepassword", json={"description": "Too short"}, status=400)
+
+        self.assertRaisesRegex(ValueError, "Too short", self.admin.change_password, "n")
+        self.assertEqual(self.client.session.headers["password"], "test_password")
+
+    @responses.activate
+    def test_change_password_other_login(self):
+        """Require the current password if the client does not have one, and do not start to use the new one."""
+        self.client.remove_headers(["password"])
+        responses.add(responses.POST, f"{self.url}/v1/changepassword", status=204)
+
+        self.assertRaises(ValueError, self.admin.change_password, "n3w")
+        self.assertTrue(self.admin.change_password("n3w", current_password="0ld"))
+        self.assertEqual(responses.calls[0].request.headers["password"], "0ld")
+        self.assertNotIn("password", self.client.session.headers)
+
+    @responses.activate
+    def test_roles_and_privileges(self):
+        """Send each role as a parameter of its own."""
+        responses.add(responses.GET, f"{self.url}/v1/roles", json=["RAO_SSL"])
+        responses.add(responses.GET, f"{self.url}/v1/privileges", json=[{"name": "sslRequest"}])
+
+        self.assertEqual(self.admin.get_roles(), ["RAO_SSL"])
+        self.assertEqual(self.admin.get_roles(for_edit=False), ["RAO_SSL"])
+        self.assertEqual(self.admin.get_privileges(["RAO_SSL", "DRAO_SSL"]), [{"name": "sslRequest"}])
+        self.assertEqual(self.urls(), [
+            f"GET {self.url}/v1/roles", f"GET {self.url}/v1/roles?isForEdit=false",
+            f"GET {self.url}/v1/privileges?role=RAO_SSL&role=DRAO_SSL",
+        ])
+
+    @responses.activate
+    def test_confirm_email(self):
+        """Raise a ValueError with the explanation if the code is wrong."""
+        url = f"{self.url}/v1/12/confirm-email"
+        responses.add(responses.POST, url, status=204)
+        responses.add(responses.POST, url, json={"description": "Invalid or expired code"}, status=400)
+
+        self.assertTrue(self.admin.confirm_email(12, "012345"))
+        self.assertEqual(self.sent(), {"code": "012345"})
+        self.assertRaisesRegex(ValueError, "expired", self.admin.confirm_email, 12, "543210")
+
+    @responses.activate
+    def test_delete(self):
+        """Only version 2 can assign the certificates of the deleted admin to another one."""
+        responses.add(responses.DELETE, f"{self.url}/v2/12", status=204)
+
+        self.assertTrue(self.admin.delete(12, replacing_requester_id=13))
+        self.assertEqual(self.urls(), [f"DELETE {self.url}/v2/12?replacingRequesterId=13"])
+        self.assertRaises(ValueError, self.v1.delete, 12, replacing_requester_id=13)

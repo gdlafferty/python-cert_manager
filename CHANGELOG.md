@@ -1,26 +1,109 @@
 # Changelog
 
-## Unreleased
+## 5.0.0 (unreleased)
+
+This is the first version of a fork, which starts from version 4.0.0 of
+[the original project](https://github.com/broadinstitute/python-cert_manager).
+
+**Breaking changes:**
+
+The default for `api_version` is now the version that Sectigo documents. This is
+no longer `v1`, except for `Organization`. If you need more time to change your
+code, use `api_version="v1"`. Only the last two items apply to every version.
+
+Sectigo does not document most of `v1` any more, so its results can differ in
+more ways than are listed here. Look up the fields that your code uses in the
+[API reference](https://scm.devx.sectigo.com/reference/).
+
+- `SMIME.collect` and `SMIME.revoke` expect the `id` that `SMIME.enroll` and
+  `SMIME.list` return. Do not use a stored `orderNumber`, because it can be the
+  `id` of another certificate, which you would then revoke. If you have the
+  `backendCertId`, use `collect_by_backend_id` and `revoke_by_backend_id`
+- `SMIME.enroll` returns `id` instead of `orderNumber`
+- `Domain`, `DomainControlValidation`, `Person`, `SMIME`, and `SSL` list results
+  by `page` instead of `position`, and have one `filter` instead of a parameter
+  for each field. For example, `ssl.list(status="Issued")` is now
+  `ssl.list(filter="status=Issued")`
+- The methods of `Report` return an iterator over rows instead of a dictionary,
+  and the filters have other names, such as `orgs` instead of `organizationIds`,
+  and `dates` instead of `from` and `to`
+- `SSL.replace` requires a `reason` that is not blank
+- `ACMEAccount.create` has `validation_id` instead of `ev_details`, and
+  `ACMEAccount.find` does not have `status`
+- `SSL.collect` only raises a `PendingError` if the failure could be about the
+  certificate. Authentication, rate limit, and server errors are now an
+  `HTTPError`, which stops a loop that only handles `PendingError`
+- Unknown arguments raise a `ValueError` instead of being ignored by
+  `ACMEAccount.find`, `Person.create`, `Person.update`, and by `enroll` and
+  `replace` of `SMIME` and `SSL`. One of these is `middleName`, which was
+  documented by mistake. Use `middle_name`
 
 **Implemented enhancements:**
 
-- Support version `v3` of the SSL API
-- Add `SSL.approve`, `SSL.decline`, `SSL.update`, and `SSL.revoke_by_serial`
-- Add CRL reason codes to `SSL.revoke`
-- Add HTTP and DNS TXT methods to `DomainControlValidation`
+- Support everything that Sectigo documents for the parts of the API that this
+  library has classes for:
+  - Add the classes `OrganizationValidation`, `SSLAutoInstall`, and
+    `UniversalACMEAccount`
+  - `ACMEAccount`: add `list_clients`, `deactivate_client`, `list_domains`, and
+    `list_servers`
+  - `Admin`: add `find`, `get_roles`, `get_privileges`, `get_password_state`,
+    `change_password`, `send_email_confirmation`, `confirm_email`, and
+    `unlink_from_template`
+  - `Domain`: add `delegate_many` and `update_monitoring`
+  - `DomainControlValidation`: add methods for HTTP, HTTPS, email, DNS TXT, and
+    persistent DNS TXT, and `clear_validation`, `delete_validation`, and
+    `sync_validation`
+  - `Organization`: add `get`, `create`, `update`, `delete`, `find_by_role`, and
+    `find_by_cert_type`
+  - `Person`: add `import_key`, `list_invitation_endpoints`,
+    `list_invitation_accounts`, and `send_invitation`
+  - `Report`: add `download`, and methods for the reports of code signing
+    certificates, mark certificates, deleted certificates, administrators,
+    notifications, and private keys
+  - `SMIME`: add `get`, `list_by_person`, `update`, `get_p12`,
+    `collect_by_backend_id`, `revoke_by_backend_id`, and `revoke_by_serial`
+  - `SSL`: add `enroll_with_keygen`, `get_keystore_link`, `approve`, `decline`,
+    `update`, `renew_by_renew_id`, `mark_renewed`, `get_renewal_history`,
+    `get_dcv`, `recheck_dcv`, and `revoke_by_serial`
+  - `SMIME` and `SSL`: add `import_certs`, `mark_revoked`, `delete`,
+    `delete_many`, `exempt_from_deletion`, `remove_deletion_exemption`, and
+    methods for the locations of a certificate
+- Add the documented arguments that were missing, such as `comments` in
+  `enroll`, the DCV method in `SSL.replace` and `SSL.renew`, the format in
+  `SMIME.collect`, and CRL reason codes in all methods that revoke certificates
+- Compare every request with Sectigo's own definition of the API in the tests,
+  and check every week if that has changed
+- Recommend the hosts that Sectigo added for client certificate authentication
 - Add a `timeout` parameter to `Client`; requests previously had no timeout
+- Add `patch` and `set_password` to `Client`, and a `params` argument to its
+  `post`, `put`, and `delete`
+- Export `CreationResponseError`, `CustomFieldsError`, and `RevokedError`
 
 **Fixed bugs:**
 
 - Replace OAuth2 tokens before they expire after 300 seconds
 - Raise an `HTTPError` if OAuth2 credentials are rejected
 - Use the provided `session`, and keep the default headers, with OAuth2
-- Only raise `PendingError` from `collect` if the failure could be about the
-  certificate; authentication, rate limit, and server errors are now raised as
-  an `HTTPError`
+- Raise an `HTTPError` from `SMIME.collect` if the response to a failure is not
+  JSON, instead of an exception about decoding it
 - Return bytes from `collect` for the `bin` format instead of failing to decode
 - Accept a revocation reason of exactly 512 characters
 - Mask passwords and secrets in debug logs
+- Raise a `ValueError` for parameters that a list does not have in the version
+  of the API in use, such as `status` in `v3` of the SSL API, because ignoring
+  them would return every certificate
+- Return every result from `Admin.all`, `Domain.all`, and `Domain.find` for
+  `v2`, and `DomainControlValidation.search` for `v3`, instead of the first 20
+- Stop `Person.list` and `SMIME.list` from requesting the same page forever for
+  `v3`
+- Send the email address in `Person.update`, which used it as the name of a
+  field
+- Return the accounts of the requested organization from `ACMEAccount.all`,
+  instead of those of the first organization that was requested
+- Use the documented URL in `ACMEAccount.remove_domains` for `v2`, and apply the
+  timeout and OAuth2 token replacement to it
+- Use the documented URL in `Admin.get_idps` and `Domain.count` for `v2`, and in
+  `SMIME.collect`, `SMIME.list_by_email`, and `SMIME.revoke` for `v3`
 
 ## [2.4.0](https://github.com/broadinstitute/python-cert_manager/tree/2.4.0) (2024-01-29)
 

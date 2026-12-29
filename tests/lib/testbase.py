@@ -1,8 +1,11 @@
 """Define some basic classes and functions for use in unit tests."""
 
+import json
 import sys
 
 import fixtures
+import responses
+from testtools import TestCase
 
 from cert_manager import __version__
 from cert_manager.client import Client
@@ -45,3 +48,26 @@ class ClientFixture(fixtures.Fixture):
         }
 
         self.addCleanup(delattr, self, "client")
+
+
+class APITestCase(TestCase):
+    """Serve as a base class for tests that look at what was sent to the API."""
+
+    def setUp(self):  # noqa: N802
+        """Initialize the class."""
+        super().setUp()
+
+        # Make sure the Client fixture is created and setup
+        self.cfixt = self.useFixture(ClientFixture())
+        self.client = self.cfixt.client
+        self.base_url = self.cfixt.base_url
+
+    @staticmethod
+    def sent(index=-1):
+        """Return the decoded body of a request."""
+        return json.loads(responses.calls[index].request.body)
+
+    @staticmethod
+    def urls():
+        """Return the method and URL of each request."""
+        return [f"{call.request.method} {call.request.url}" for call in responses.calls]

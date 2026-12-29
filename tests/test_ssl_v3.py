@@ -1,35 +1,28 @@
 """Define the unit tests for version 3 of the API in the cert_manager.ssl.SSL class."""
 
-import json
 from itertools import islice
 
 import responses
 from requests.exceptions import HTTPError
 from responses import matchers
-from testtools import TestCase
 
-from cert_manager._helpers import PendingError
+from cert_manager import CreationResponseError, PendingError
 from cert_manager.ssl import SSL
 
-from .lib.testbase import ClientFixture
+from .lib.testbase import APITestCase
 
 
-class TestSSLv3(TestCase):
+class TestSSLv3(APITestCase):
     """Serve as a Base class for all tests of version 3."""
 
     def setUp(self):  # noqa: N802
         """Initialize the class."""
         super().setUp()
 
-        self.client = self.useFixture(ClientFixture()).client
-        self.v1_url = "https://certs.example.com/api/ssl/v1"
-        self.url = "https://certs.example.com/api/ssl/v3"
-        self.v1 = SSL(client=self.client)
+        self.v1_url = f"{self.base_url}/ssl/v1"
+        self.url = f"{self.base_url}/ssl/v3"
+        self.v1 = SSL(client=self.client, api_version="v1")
         self.ssl = SSL(client=self.client, api_version="v3")
-
-    def sent(self, index=-1):
-        """Return the decoded body of a request."""
-        return json.loads(responses.calls[index].request.body)
 
 
 class TestList(TestSSLv3):
@@ -40,14 +33,14 @@ class TestList(TestSSLv3):
         for page, count in enumerate(sizes):
             responses.add(
                 responses.GET, self.url, json=[{"sslId": f"{page}-{num}"} for num in range(count)],
-                match=[matchers.query_param_matcher({"size": size, "page": page, "status": "Issued"})],
+                match=[matchers.query_param_matcher({"size": size, "page": page, "filter": "status=Issued"})],
             )
 
     @responses.activate
     def test_pages(self):
         """Return each certificate once and stop at the end."""
         self.add_pages(200, 200, 7)
-        certs = [cert["sslId"] for cert in islice(self.ssl.list(status="Issued"), 5000)]
+        certs = [cert["sslId"] for cert in islice(self.ssl.list(filter="status=Issued"), 5000)]
 
         self.assertEqual(len(certs), 407)
         self.assertEqual(len(set(certs)), 407)
@@ -57,7 +50,7 @@ class TestList(TestSSLv3):
         """Stop when the last page with results is full."""
         self.add_pages(2, 0, size=2)
 
-        self.assertEqual(len(list(self.ssl.list(status="Issued", size=2))), 2)
+        self.assertEqual(len(list(self.ssl.list(filter="status=Issued", size=2))), 2)
 
     def test_bad_arguments(self):
         """Raise an exception immediately for arguments that would return the wrong results."""
@@ -69,7 +62,7 @@ class TestList(TestSSLv3):
         """Return the total from the header."""
         responses.add(responses.GET, self.url, json=[{}], headers={"X-Total-Count": "407"})
 
-        self.assertEqual(self.ssl.count(status="Issued"), 407)
+        self.assertEqual(self.ssl.count(filter="status=Issued"), 407)
 
 
 class TestCollect(TestSSLv3):
@@ -172,6 +165,12 @@ class TestEnroll(TestSSLv3):
         self.ssl.renew(12, csr="CSR", dcv_mode="AUTO")
         self.assertEqual(self.sent(), {"csr": "CSR", "dcvMode": "AUTO"})
 
+    def test_unknown_argument(self):
+        """Raise an exception for a misspelled argument, which could leave out names if it was ignored."""
+        for ssl in (self.v1, self.ssl):
+            self.assertRaisesRegex(ValueError, "subject_alt_name", ssl.enroll, **self.args, subject_alt_name="a.com")
+            self.assertRaisesRegex(ValueError, "subject_alt_name", ssl.replace, cert_id=12, subject_alt_name="a.com")
+
 
 class TestRevoke(TestSSLv3):
     """Test the revoke methods."""
@@ -224,3 +223,95 @@ class TestLifecycle(TestSSLv3):
 
         self.assertEqual(self.v1.update(12, suspendNotifications=True), {"id": 12})
         self.assertEqual(self.sent(), {"sslId": 12, "suspendNotifications": True})
+
+
+class TestKeygen(TestSSLv3):
+    """Test the methods for private keys that Sectigo's software generates."""
+
+    @responses.activate
+    def test_enroll(self):
+        """Send the documented fields, without a CSR."""
+        responses.add(responses.GET, f"{self.url}/types", json=[{"id": 3, "name": "OV", "terms": [199]}])
+        responses.add(responses.GET, f"{self.url}/customFields", json=[])
+        responses.add(responses.POST, f"{self.url}/enroll-keygen", json={"sslId": 9})
+        result = self.ssl.enroll_with_keygen(
+            cert_type_name="OV", term=199, org_id=5, common_name="a.com", algorithm="EC", key_param="P-256",
+            hsm_only=False,
+        )
+
+        self.assertEqual(result, {"sslId": 9})
+        self.assertEqual(self.sent(), {
+            "orgId": 5, "certType": 3, "term": 199, "dcvMode": "CNAME", "commonName": "a.com", "algorithm": "EC",
+            "keyParam": "P-256", "hsmOnly": False, "comments": f"Enrolled by {self.client.user_agent}",
+        })
+
+    def test_unknown_argument(self):
+        """Raise an exception for a misspelled argument, which could make the key less secure if it was ignored."""
+        self.assertRaisesRegex(ValueError, "hsmOnly", self.ssl.enroll_with_keygen, common_name="a.com", hsmOnly=True)
+        self.assertRaisesRegex(ValueError, "csr", self.ssl.enroll_with_keygen, common_name="a.com", csr="CSR")
+
+    @responses.activate
+    def test_keystore_link(self):
+        """Protect the download only if there is a password."""
+        responses.add(responses.POST, f"{self.url}/keystore/12/p12aes", json={"link": "https://agent.example.com/x"})
+
+        self.assertEqual(self.ssl.get_keystore_link(12, "p12aes"), {"link": "https://agent.example.com/x"})
+        self.assertEqual(self.sent(), {})
+        self.ssl.get_keystore_link(12, "p12aes", passphrase="secret")
+        self.assertEqual(self.sent(), {"passphrase": "secret"})
+        self.assertRaises(ValueError, self.ssl.get_keystore_link, 12, "zip")
+
+
+class TestRecords(TestSSLv3):
+    """Test the methods that only change what SCM knows about a certificate."""
+
+    @responses.activate
+    def test_mark_renewed(self):
+        """Send the order number as a string, although other methods return it as a number."""
+        responses.add(responses.POST, f"{self.url}/renew/manual/12", status=204)
+
+        self.assertEqual(self.ssl.mark_renewed(12), {})
+        self.assertEqual(self.sent(), {})
+        self.ssl.mark_renewed(12, new_cert_id=13, order_number=1234)
+        self.assertEqual(self.sent(), {"id": 13, "orderNumber": "1234"})
+
+    @responses.activate
+    def test_mark_revoked(self):
+        """Require something that identifies a certificate."""
+        responses.add(responses.POST, f"{self.url}/revoke/manual", status=204)
+
+        self.assertEqual(self.ssl.mark_revoked(12, reason_code=4), {})
+        self.assertEqual(self.sent(), {"certId": 12, "reasonCode": "4"})
+        self.ssl.mark_revoked(serial_number="00AB", issuer="CN=Example")
+        self.assertEqual(self.sent(), {"serialNumber": "00AB", "issuer": "CN=Example"})
+        self.assertRaises(ValueError, self.ssl.mark_revoked, serial_number="00AB")
+
+    @responses.activate
+    def test_delete_many(self):
+        """Return the result of each certificate, and do not send more than the API accepts."""
+        responses.add(responses.POST, f"{self.url}/delete", json=[{"id": 12, "outcome": "DELETED"}])
+
+        self.assertEqual(self.ssl.delete_many(range(12, 13)), [{"id": 12, "outcome": "DELETED"}])
+        self.assertEqual(self.sent(), {"ids": [12]})
+        self.assertRaises(ValueError, self.ssl.delete_many, [])
+        self.assertRaises(ValueError, self.ssl.delete_many, range(101))
+
+    @responses.activate
+    def test_locations(self):
+        """Return the ID of a new location, which is only in the header of the response."""
+        url = f"{self.url}/12/location"
+        responses.add(responses.POST, url, status=201, headers={"Location": f"{url}/34"})
+        responses.add(responses.POST, url, status=201)
+
+        self.assertEqual(self.ssl.create_location(12, {"host": "a.com"}), {"id": 34})
+        self.assertEqual(self.sent(), {"details": {"host": "a.com"}})
+        self.assertRaises(CreationResponseError, self.ssl.create_location, 12, {"host": "a.com"})
+
+    @responses.activate
+    def test_includes(self):
+        """Request additional fields, but not from an older version."""
+        responses.add(responses.GET, f"{self.url}/12", json={"id": 12})
+
+        self.assertEqual(self.ssl.get(12, includes="usage"), {"id": 12})
+        self.assertEqual(self.urls(), [f"GET {self.url}/12?includes=usage"])
+        self.assertRaises(ValueError, self.v1.get, 12, includes="usage")

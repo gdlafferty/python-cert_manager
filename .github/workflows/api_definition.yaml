@@ -1,0 +1,33 @@
+---
+name: api_definition
+permissions:
+  contents: read
+"on":
+  schedule:
+    # Every Monday
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  # This fails if Sectigo changed its API in a way that affects this library
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+      - name: Install poetry
+        run: pipx install poetry
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          cache: poetry
+          python-version: "3.13"
+      - name: Install dependencies
+        run: poetry install --no-root
+      - name: Download the current definition
+        run: poetry run python scripts/update_api_definition.py
+      - name: Show what changed since the copy in this repository
+        run: git --no-pager diff tests/sectigo_api.json
+      - name: Compare the library with the current definition
+        run: poetry run pytest tests/test_api_definition.py
+    timeout-minutes: 10

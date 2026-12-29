@@ -40,8 +40,8 @@ class TestInit(TestSSL):
 
         # Check all the internal values
         self.assertEqual(end._client, self.client)
-        self.assertEqual(end._api_version, self.api_version)
-        self.assertEqual(end._api_url, self.api_url)
+        self.assertEqual(end._api_version, "v3")
+        self.assertEqual(end._api_url, f"{self.cfixt.base_url}{self.ep_path}/v3")
 
     def test_version(self):
         """Parameters should be set correctly inside the class with a custom version."""
@@ -62,7 +62,7 @@ class TestGet(TestSSL):
     def test_defaults(self):
         """Raise an exception when no cert_id is passed."""
         # Setup the mocked response
-        ssl = SSL(client=self.client)
+        ssl = SSL(client=self.client, api_version="v1")
         self.assertRaises(TypeError, ssl.get)
 
     @responses.activate
@@ -75,7 +75,7 @@ class TestGet(TestSSL):
 
         responses.add(responses.GET, test_url, json=test_result, status=200)
 
-        ssl = SSL(client=self.client)
+        ssl = SSL(client=self.client, api_version="v1")
         data = ssl.get(cert_id)
 
         # Verify all the query information
@@ -93,7 +93,7 @@ class TestGet(TestSSL):
 
         responses.add(responses.GET, test_url, json=test_result, status=400)
 
-        ssl = SSL(client=self.client)
+        ssl = SSL(client=self.client, api_version="v1")
         self.assertRaises(HTTPError, ssl.get, cert_id)
 
 
@@ -112,7 +112,7 @@ class TestList(TestSSL):
 
         responses.add(responses.GET, test_url, json=test_result, status=200)
 
-        ssl = SSL(client=self.client)
+        ssl = SSL(client=self.client, api_version="v1")
         result = ssl.list()
 
         # Verify all the query information
@@ -134,7 +134,7 @@ class TestRenew(TestSSL):
         self.test_id = 1234
         self.test_url = f"{self.api_url}/renewById/{self.test_id}"
         # Create an SSL object to use in any tests that need one
-        self.certobj = SSL(client=self.client)
+        self.certobj = SSL(client=self.client, api_version="v1")
 
     @responses.activate
     def test_success(self):
@@ -176,7 +176,7 @@ class TestCount(TestSSL):
         responses.add(responses.HEAD, test_url, headers={'X-Total-Count': str(count)}, status=200)
         responses.add(responses.HEAD, test_url, headers={'X-Total-Count': str(count * 2)}, status=200)
 
-        ssl = SSL(client=self.client)
+        ssl = SSL(client=self.client, api_version="v1")
         result = ssl.count()
 
         # Verify all the query information

@@ -4,13 +4,17 @@
 # pylint: disable=no-member
 
 import json
+import tempfile
+from pathlib import Path
+from unittest import mock
 
 import responses
+from requests.exceptions import HTTPError
 from testtools import TestCase
 
 from cert_manager.report import Report
 
-from .lib.testbase import ClientFixture
+from .lib.testbase import APITestCase, ClientFixture
 
 
 # pylint: disable=too-few-public-methods
@@ -195,7 +199,7 @@ class TestGet(TestReport):
     @responses.activate
     def test_need_report_name(self):
         """Raise an exception without an report_name parameter."""
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         self.assertRaises(TypeError, report.get)
 
     @responses.activate
@@ -206,7 +210,7 @@ class TestGet(TestReport):
 
         responses.add(responses.POST, api_url, json=self.error_response, status=400)
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         report_args = {
             "report_name": "ssl-cert"
         }
@@ -224,7 +228,7 @@ class TestGet(TestReport):
         # Setup the mocked response
         responses.add(responses.POST, api_url, json=self.valid_ssl_cert_report_response, status=200)
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
 
         data = report.get("ssl-certificates")
 
@@ -248,7 +252,7 @@ class TestGet(TestReport):
             status=200
         )
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         # run test using keyword parameters
         data = report.get("ssl-certificates", organizationIds=organization_array)
 
@@ -269,7 +273,7 @@ class TestGetSSLCert(TestReport):
         # Setup the mocked response
         responses.add(responses.POST, api_url, json=self.valid_ssl_cert_report_response, status=200)
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         data = report.get_ssl_certs()
 
         self.assertEqual(len(responses.calls), 1)
@@ -292,7 +296,7 @@ class TestGetSSLCert(TestReport):
             status=200
         )
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         data = report.get_ssl_certs(**filter_data)
 
         self.assertEqual(len(responses.calls), 1)
@@ -312,7 +316,7 @@ class TestGetActivity(TestReport):
         # Setup the mocked response
         responses.add(responses.POST, api_url, json=self.valid_activity_report_response, status=200)
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         data = report.get_activity()
 
         self.assertEqual(len(responses.calls), 1)
@@ -334,7 +338,7 @@ class TestGetActivity(TestReport):
             status=200
         )
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         data = report.get_activity(**filter_data)
 
         self.assertEqual(len(responses.calls), 1)
@@ -354,7 +358,7 @@ class TestGetDomains(TestReport):
         # Setup the mocked response
         responses.add(responses.POST, api_url, json=self.valid_domain_response, status=200)
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         data = report.get_domains()
 
         self.assertEqual(len(responses.calls), 1)
@@ -384,7 +388,7 @@ class TestGetClientCert(TestReport):
             status=200
         )
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         # test this using keyword format
         data = report.get_client_certs(**filter_data)
 
@@ -412,7 +416,7 @@ class TestGetDeviceCert(TestReport):
             status=200
         )
 
-        report = Report(client=self.client)
+        report = Report(client=self.client, api_version="v1")
         # test passing using keyword format
         data = report.get_device_certs(certificateStatus=2)
 
@@ -420,3 +424,99 @@ class TestGetDeviceCert(TestReport):
         self.assertEqual(responses.calls[0].request.url, api_url)
         self.assertEqual(data, self.valid_device_cert_report_response)
         self.assertEqual(json.loads(responses.calls[0].request.body.decode('utf-8')), filter_data)
+
+
+class TestStream(APITestCase):
+    """Test the reports that are returned as CSV."""
+
+    def setUp(self):
+        """Initialize the class."""
+        super().setUp()
+
+        self.report = Report(client=self.client)
+        self.url = f"{self.base_url}/report/v2/stream"
+
+    def add_report(self, body, content_type="text/csv"):
+        """Mock the response for a report."""
+        responses.upsert(responses.POST, self.url, body=body, content_type=content_type)
+
+    @responses.activate
+    def test_rows(self):
+        """Return a dictionary for each row, and send the filters that were provided."""
+        self.add_report("ID,Common Name\r\n12,a.com\r\n13,b.com\r\n")
+        rows = self.report.get_ssl_certs(dates={"type": "LAST", "days": 30}, orgs=[5])
+        # This is not when the first row is requested, so that an error is not raised in an unexpected place
+        self.assertEqual(len(responses.calls), 1)
+
+        self.assertEqual(list(rows), [{"ID": "12", "Common Name": "a.com"}, {"ID": "13", "Common Name": "b.com"}])
+        self.assertEqual(self.sent(), {"type": "SSL_CERTS", "dates": {"type": "LAST", "days": 30}, "orgs": [5]})
+        self.assertIn("text/csv", responses.calls[0].request.headers["Accept"])
+
+    @responses.activate
+    def test_any_chunk_size(self):
+        """Return the same rows wherever the response is split, including within a character or a quoted value."""
+        text = 'Name,Comments\r\n"Müller, 日本 😀","a ""b""\r\nc\nd\u2028e"\r\nlast,no line end'
+        expected = [
+            {"Name": "Müller, 日本 😀", "Comments": 'a "b"\r\nc\nd\u2028e'},
+            {"Name": "last", "Comments": "no line end"},
+        ]
+        self.add_report(text.encode())
+        for size in (1, 2, 3, 5, 7, 64, 1024):
+            with mock.patch.object(Report, "CHUNK_SIZE", size):
+                self.assertEqual(list(self.report.get("ADMINS")), expected, size)
+
+    @responses.activate
+    def test_encoding(self):
+        """Use UTF-8 unless the response says otherwise, and do not make a byte order mark part of the first column."""
+        for body, content_type in (
+            ("Name\r\nMüller\r\n".encode(), "text/csv"),
+            ("Name\r\nMüller\r\n".encode("utf-8-sig"), "text/csv"),
+            ("Name\r\nMüller\r\n".encode("utf-8-sig"), "text/csv;charset=UTF-8"),
+            ("Name\r\nMüller\r\n".encode("iso-8859-1"), "text/csv; charset=ISO-8859-1"),
+        ):
+            self.add_report(body, content_type)
+            self.assertEqual(list(self.report.get("ADMINS")), [{"Name": "Müller"}], content_type)
+
+    @responses.activate
+    def test_empty(self):
+        """Return no rows if there are only column names, or not even those."""
+        for body in ("", "ID,Name\r\n"):
+            self.add_report(body)
+            self.assertEqual(list(self.report.get("ADMINS")), [])
+
+    def test_bad_arguments(self):
+        """Raise an exception immediately instead of returning a report that was not asked for."""
+        self.assertRaisesRegex(ValueError, "SSL_CERTS", self.report.get, "ssl-certificates")
+        self.assertRaisesRegex(ValueError, "organizationIds", self.report.get_ssl_certs, organizationIds=[5])
+        self.assertRaisesRegex(ValueError, "orgs", self.report.get_activity, orgs=[5])
+
+    @responses.activate
+    def test_errors(self):
+        """Raise a ValueError with the explanation for a bad request, and an HTTPError for anything else."""
+        responses.add(responses.POST, self.url, json={"description": "Bad dates"}, status=400)
+        responses.add(responses.POST, self.url, json={"code": -53}, status=429)
+
+        self.assertRaisesRegex(ValueError, "Bad dates", self.report.get, "ADMINS")
+        self.assertRaises(HTTPError, self.report.get, "ADMINS")
+
+    @responses.activate
+    def test_download(self):
+        """Save exactly what the API returned, and keep a file that exists if there is an error."""
+        body = "\ufeffName\r\nMüller\r\n".encode()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "report.csv")
+            self.add_report(body)
+            self.report.download("DOMAINS", path, orgs=[5])
+            self.assertEqual(path.read_bytes(), body)
+            self.assertEqual(self.sent(), {"type": "DOMAINS", "orgs": [5]})
+
+            responses.upsert(responses.POST, self.url, status=500)
+            self.assertRaises(HTTPError, self.report.download, "DOMAINS", path)
+            self.assertEqual(path.read_bytes(), body)
+
+    @responses.activate
+    def test_newer_reports(self):
+        """Use the documented version for a report that an older one does not have."""
+        self.add_report("ID\r\n12\r\n")
+
+        self.assertEqual(list(Report(client=self.client, api_version="v1").get_admins()), [{"ID": "12"}])
