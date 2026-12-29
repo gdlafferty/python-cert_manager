@@ -55,6 +55,30 @@ to work correctly. A complete API reference can be found on the
 the first code snippet in [Examples](#examples) rewritten for the new API
 infrastructure:
 
+### Tokens, sessions, and timeouts
+
+OAuth2 tokens from Sectigo are valid for 300 seconds. `Client` requests a new
+one shortly before that, so a single object can be used for as long as needed.
+
+Pass a `requests.Session` as `session` to set a proxy or CA bundle. It is used
+for authentication as well as API calls. Every request has a timeout, which can
+be changed with the `timeout` parameter; the default is `(10, 300)`.
+
+## Version 3 of the SSL API
+
+Sectigo currently documents version `v3` of the SSL endpoints. The default in
+this library is still `v1`; use `SSL(client=client, api_version="v3")` to
+change it. The differences are:
+
+- `list` starts at `page` instead of `position`, and `size` is limited to 200
+- `enroll`, `replace`, and `renew` accept `dcv_mode` and `dcv_email`
+- `enroll` accepts `auto_renew_details`
+- `renew` accepts a new `csr`
+- `revoke` accepts `reason_code`, for example `"1"` for `keyCompromise`
+
+`approve`, `decline`, `update`, and `revoke_by_serial` always use `v3`, as do
+the HTTP and DNS TXT methods in `DomainControlValidation`.
+
 ## Examples
 
 This is a simple example that just shows initializing the `Client` object to use
@@ -93,7 +117,7 @@ client = Client(
 )
 
 org = Organization(client=client)
-ssl = SSL(client=client, api_version="v2")
+ssl = SSL(client=client, api_version="v3")
 
 print(ssl.types)
 print(org.all())

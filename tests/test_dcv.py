@@ -366,3 +366,44 @@ class TestSubmitValidationCname(TestDcv):
         # Verify all the query information
         self.assertEqual(len(responses.calls), 1)
         self.assertEqual(responses.calls[0].request.url, self.api_url)
+
+
+class TestVersion3Methods(TestDcv):
+    """Test the methods that are only documented for version 3 of the API."""
+
+    def setUp(self):
+        """Initialize the class."""
+        super().setUp()
+
+        self.dcv = DomainControlValidation(client=self.client)
+        self.v3_url = f"{self.cfixt.base_url}/dcv/v3/validation"
+
+    @responses.activate
+    def test_http(self):
+        """Start and submit an HTTP validation."""
+        for step, result in (("start", {"url": "http://a.com/x.txt"}), ("submit", {"status": "Validated"})):
+            responses.add(responses.POST, f"{self.v3_url}/{step}/domain/http", json=result)
+            self.assertEqual(getattr(self.dcv, f"{step}_validation_http")("a.com"), result)
+            self.assertEqual(json.loads(responses.calls[-1].request.body), {"domain": "a.com"})
+
+    @responses.activate
+    def test_txt(self):
+        """Send the DNS provider only if there is one."""
+        responses.add(responses.POST, f"{self.v3_url}/submit/domain/txt", json={"host": "_x", "point": "y"})
+
+        self.assertEqual(self.dcv.submit_validation_txt("a.com"), {"host": "_x", "point": "y"})
+        self.assertEqual(json.loads(responses.calls[-1].request.body), {"domain": "a.com"})
+        self.dcv.submit_validation_txt("a.com", dns_provider_name="cloudflare")
+        self.assertEqual(
+            json.loads(responses.calls[-1].request.body), {"domain": "a.com", "dnsProviderName": "cloudflare"}
+        )
+
+    @responses.activate
+    def test_errors(self):
+        """Raise a ValueError with the description for a bad request, and an HTTPError for anything else."""
+        url = f"{self.v3_url}/submit/domain/txt"
+        responses.add(responses.POST, url, json={"description": "Bad domain"}, status=400)
+        responses.add(responses.POST, url, json={"description": "Not found"}, status=404)
+
+        self.assertRaisesRegex(ValueError, "Bad domain", self.dcv.submit_validation_txt, "a.com")
+        self.assertRaises(HTTPError, self.dcv.submit_validation_txt, "a.com")

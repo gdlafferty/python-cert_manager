@@ -1,6 +1,7 @@
 """Define the cert_manager._certificate.Certificates base class."""
 
 import logging
+from http import HTTPStatus
 
 from requests.exceptions import HTTPError
 
@@ -8,6 +9,9 @@ from ._endpoint import Endpoint
 from ._helpers import CustomFieldsError, PendingError
 
 LOGGER = logging.getLogger(__name__)
+
+# These say something about the caller or the service, never about the state of a certificate
+NOT_PENDING_CODES = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN, HTTPStatus.TOO_MANY_REQUESTS)
 
 
 class Certificates(Endpoint):
@@ -119,27 +123,45 @@ class Certificates(Endpoint):
     def collect(self, cert_id, cert_format):
         """Retrieve an existing certificate from the API.
 
-        This method will raise a PendingError exception if the certificate is still in a pending state.
+        This method will raise a PendingError exception if the certificate is still in a pending state. Failures that
+        have nothing to do with the certificate (authentication, rate limiting, and server errors) are raised as the
+        original HTTPError so that callers do not wait for a certificate that will never arrive.
 
         Args:
             cert_id: The certificate ID
             cert_format: The format in which to retreive the certificate. Allowed values: *self.valid_formats*
         Returns:
-            The string representing the certificate in the requested format
+            The string representing the certificate in the requested format, or bytes if the format is "bin"
         """
         if cert_format not in self.valid_formats:
             raise ValueError(f"Invalid cert format {cert_format} provided")
 
-        url = self._url(f"/collect/{cert_id}/{cert_format}")
-
         try:
-            result = self._client.get(url)
+            result = self._collect(cert_id, cert_format)
         except HTTPError as exc:
+            status_code = exc.response.status_code
+            if status_code in NOT_PENDING_CODES or status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                raise
             raise PendingError(f"certificate {cert_id} still in 'pending' state") from exc
 
         # The certificate is ready for collection
+        if cert_format == "bin":
+            return result.content
+
         encoding = result.encoding or "ascii"
         return result.content.decode(encoding)
+
+    def _collect(self, cert_id, cert_format):
+        """Request a certificate from the API.
+
+        Args:
+            cert_id: The certificate ID
+            cert_format: The format in which to retreive the certificate
+
+        Returns:
+            The requests.Response object
+        """
+        return self._client.get(self._url(f"/collect/{cert_id}/{cert_format}"))
 
     def enroll(self, **kwargs):
         """Enroll a certificate request with Sectigo to generate a certificate.
@@ -158,6 +180,7 @@ class Certificates(Endpoint):
                 Note: each object must have a 'name' key and a 'value' key
             dcv_mode: The DCV method to use for the certificate. Allowed values are "EMAIL",
                 "CNAME", and "HTTP" and "HTTPS". If not provided, "CNAME is the default.
+            comments: A comment to store with the certificate. If not provided, the user agent is used.
 
         Returns:
             The certificate_id and the normal status messages for errors
@@ -171,6 +194,7 @@ class Certificates(Endpoint):
         external_requester = kwargs.get("external_requester", None)
         custom_fields = kwargs.get("custom_fields", [])
         dcv_mode = kwargs.get("dcv_mode", "CNAME")
+        comments = kwargs.get("comments", f"Enrolled by {self._client.user_agent}")
 
         # Make sure a valid certificate type name was provided
         if cert_type_name not in self.types:
@@ -196,14 +220,26 @@ class Certificates(Endpoint):
         url = self._url("/enroll")
         data = {
             "orgId": org_id, "csr": csr.rstrip(), "subjAltNames": final_san, "certType": type_id,
-            "numberServers": 1, "serverType": -1, "term": term, "comments": f"Enrolled by {self._client.user_agent}",
+            "numberServers": 1, "serverType": -1, "term": term, "comments": comments,
             "externalRequester": external_requester, "dcvMode": dcv_mode,
         }
         if custom_fields:
             data['customFields'] = custom_fields
-        result = self._client.post(url, data=data)
+        result = self._client.post(url, data=self._prepare_enroll(data, **kwargs))
 
         return result.json()
+
+    def _prepare_enroll(self, data, **kwargs):  # pylint: disable=unused-argument
+        """Adjust the enrollment data before it is sent. Subclasses can override this for other API versions.
+
+        Args:
+            data: The enrollment data that was built from the arguments to *enroll*
+            kwargs: The original arguments to *enroll*
+
+        Returns:
+            The data to send
+        """
+        return data
 
     def replace(self, **kwargs):
         """Replace a pre-existing certificate.

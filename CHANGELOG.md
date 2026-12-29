@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**Implemented enhancements:**
+
+- Support version `v3` of the SSL API
+- Add `SSL.approve`, `SSL.decline`, `SSL.update`, and `SSL.revoke_by_serial`
+- Add CRL reason codes to `SSL.revoke`
+- Add HTTP and DNS TXT methods to `DomainControlValidation`
+- Add a `timeout` parameter to `Client`; requests previously had no timeout
+
+**Fixed bugs:**
+
+- Replace OAuth2 tokens before they expire after 300 seconds
+- Raise an `HTTPError` if OAuth2 credentials are rejected
+- Use the provided `session`, and keep the default headers, with OAuth2
+- Only raise `PendingError` from `collect` if the failure could be about the
+  certificate; authentication, rate limit, and server errors are now raised as
+  an `HTTPError`
+- Return bytes from `collect` for the `bin` format instead of failing to decode
+- Accept a revocation reason of exactly 512 characters
+- Mask passwords and secrets in debug logs
+
 ## [2.4.0](https://github.com/broadinstitute/python-cert_manager/tree/2.4.0) (2024-01-29)
 
 [Full Changelog](https://github.com/broadinstitute/python-cert_manager/compare/2.3.1...2.4.0)
