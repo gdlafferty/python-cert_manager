@@ -16,7 +16,7 @@ import responses
 from requests.exceptions import HTTPError
 from testtools import TestCase
 
-from cert_manager.client import Client
+from cert_manager.client import DEFAULT_TIMEOUT, Client
 
 from .lib.testbase import ClientFixture
 
@@ -199,13 +199,17 @@ class TestInit(TestClient):
         client_id = "test_client_id"
         client_secret = "test_client_secret"
         post_response = mock.Mock()
-        post_response.json.return_value = {"access_token": token}
+        post_response.json.return_value = {"access_token": token, "expires_in": 300}
 
-        with mock.patch("cert_manager.client.requests.post", return_value=post_response) as post_mock:
+        with mock.patch("cert_manager.client.requests.Session.post", return_value=post_response) as post_mock:
             client = Client(client_id=client_id, client_secret=client_secret)
 
         self.assertEqual(client._base_url, "https://admin.enterprise.sectigo.com/api")
-        self.assertEqual(client._headers, {"Authorization": f"Bearer {token}"})
+        self.assertEqual(client._headers, {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": self.cfixt.user_agent,
+        })
         self.assertEqual(client._session.headers["Authorization"], f"Bearer {token}")
 
         post_mock.assert_called_once_with(
@@ -215,7 +219,12 @@ class TestInit(TestClient):
                 "client_secret": client_secret,
                 "grant_type": "client_credentials",
             },
-            headers={"accept": "application/json", "content-type": "application/x-www-form-urlencoded"},
+            headers={
+                "accept": "application/json",
+                "content-type": "application/x-www-form-urlencoded",
+                "Authorization": None,
+            },
+            timeout=DEFAULT_TIMEOUT,
         )
 
     def test_oauth2_params(self):
@@ -226,9 +235,9 @@ class TestInit(TestClient):
         auth_url = "https://auth.example.com/realms/custom/protocol/openid-connect/token"
         base_url = "https://api.example.com/custom"
         post_response = mock.Mock()
-        post_response.json.return_value = {"access_token": token}
+        post_response.json.return_value = {"access_token": token, "expires_in": 300}
 
-        with mock.patch("cert_manager.client.requests.post", return_value=post_response) as post_mock:
+        with mock.patch("cert_manager.client.requests.Session.post", return_value=post_response) as post_mock:
             client = Client(
                 client_id=client_id,
                 client_secret=client_secret,
@@ -249,7 +258,12 @@ class TestInit(TestClient):
                 "client_secret": client_secret,
                 "grant_type": "client_credentials",
             },
-            headers={"accept": "application/json", "content-type": "application/x-www-form-urlencoded"},
+            headers={
+                "accept": "application/json",
+                "content-type": "application/x-www-form-urlencoded",
+                "Authorization": None,
+            },
+            timeout=DEFAULT_TIMEOUT,
         )
 
     def test_need_client_secret_for_oauth2(self):

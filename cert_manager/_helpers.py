@@ -6,6 +6,28 @@ from functools import wraps
 
 from requests.exceptions import HTTPError
 
+# Compared in lower case against the keys of request headers and data before they are logged
+SENSITIVE_KEYS = {"authorization", "client_secret", "clientsecret", "passphrase", "password"}
+
+
+def redact(value):
+    """Return a copy of the provided value with the contents of any sensitive dictionary keys masked.
+
+    Args:
+        value: The headers or data that will be logged
+
+    Returns:
+        The same structure with sensitive values replaced
+    """
+    if isinstance(value, dict):
+        return {
+            key: "***" if str(key).lower() in SENSITIVE_KEYS else redact(val)
+            for key, val in value.items()
+        }
+    if isinstance(value, list):
+        return [redact(val) for val in value]
+    return value
+
 
 def traffic_log(traffic_logger=None):
     """Log traffic for the wrapped function.
@@ -46,8 +68,8 @@ def traffic_log(traffic_logger=None):
 
             # Print out before messages with URL and header data
             traffic_logger.debug(f"Performing a {func_name} on url: {values['url']}")
-            traffic_logger.debug(f"Extra request headers: {values['headers']}")
-            traffic_logger.debug(f"Data: {values['data']}")
+            traffic_logger.debug(f"Extra request headers: {redact(values['headers'])}")
+            traffic_logger.debug(f"Data: {redact(values['data'])}")
 
             # Run the wrapped function
             try:

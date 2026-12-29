@@ -3,6 +3,8 @@
 import logging
 import re
 import sys
+import threading
+import time
 
 import requests
 
@@ -10,6 +12,13 @@ from . import __version__
 from ._helpers import traffic_log
 
 LOGGER = logging.getLogger(__name__)
+
+# (connect, read) in seconds. The read value is generous because reports can take a while to start responding.
+DEFAULT_TIMEOUT = (10, 300)
+# Sectigo documents a fixed token lifetime of 300 seconds
+DEFAULT_TOKEN_LIFETIME = 300
+# Replace the token this many seconds before it expires, so it cannot lapse while a request is in flight
+TOKEN_REFRESH_MARGIN = 30
 
 
 class Client:  # pylint: disable=too-many-instance-attributes
@@ -42,18 +51,26 @@ class Client:  # pylint: disable=too-many-instance-attributes
                 client_secret: The Client Secret to use for OAuth2 authentication
                 session: A requests.Session object to use instead of creating a new one; the default is None,
                     which will create a new session
+                timeout: The timeout to use for every request, in any form accepted by requests;
+                    the default is (10, 300), i.e. 10 seconds to connect and 300 seconds to wait for data
         """
         # Initialize class variables
         self._base_url = None
         self._cert_auth = None
         self._login_uri = None
+        self._auth_url = None
+        self._client_id = None
+        self._client_secret = None
         self._oauth2_token = None
+        self._oauth2_refresh_at = None
+        self._oauth2_lock = threading.Lock()
         self._password = None
         self._user_crt_file = None
         self._user_key_file = None
         self._username = None
 
-        self._session = kwargs.get("session", requests.Session())
+        self._session = kwargs.get("session") or requests.Session()
+        self._timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
 
         # Set the default HTTP headers
         self._headers = {
@@ -149,19 +166,51 @@ class Client:  # pylint: disable=too-many-instance-attributes
             base_url: The base URL for the Sectigo API; the default is "https://admin.enterprise.sectigo.com/api"
         """
         self._base_url = base_url
-        # Using get for consistency and to allow defaults to be easily set
-        self._session = requests.Session()
+        self._auth_url = auth_url
+        self._client_id = client_id
+        self._client_secret = client_secret
 
-        payload = {"client_id": client_id, "client_secret": client_secret, "grant_type": "client_credentials"}
-        headers = {"accept": "application/json", "content-type": "application/x-www-form-urlencoded"}
+        self._fetch_token()
 
-        response = requests.post(auth_url, data=payload, headers=headers)
-        self._oauth2_token = response.json()['access_token']
+    def _fetch_token(self):
+        """Request a new OAuth2 access token and use it for all subsequent requests.
 
-        # Set the default HTTP headers
-        self._headers = {
-            "Authorization": f"Bearer {self._oauth2_token}",
+        The provided session is used so that any proxy, CA bundle, or retry settings also apply to authentication.
+
+        Raises:
+            requests.exceptions.HTTPError: if the authentication server rejects the request
+        """
+        payload = {
+            "client_id": self._client_id, "client_secret": self._client_secret, "grant_type": "client_credentials",
         }
+        headers = {
+            "accept": "application/json",
+            "content-type": "application/x-www-form-urlencoded",
+            # None stops requests from sending the session's previous token along with the new request
+            "Authorization": None,
+        }
+
+        requested_at = time.monotonic()
+        response = self._session.post(self._auth_url, data=payload, headers=headers, timeout=self._timeout)
+        response.raise_for_status()
+        token = response.json()
+
+        self._oauth2_token = token["access_token"]
+        lifetime = token.get("expires_in", DEFAULT_TOKEN_LIFETIME)
+        self._oauth2_refresh_at = requested_at + max(lifetime - TOKEN_REFRESH_MARGIN, 0)
+
+        self._headers["Authorization"] = f"Bearer {self._oauth2_token}"
+        self._session.headers.update({"Authorization": self._headers["Authorization"]})
+
+    def _ensure_token(self):
+        """Replace the OAuth2 access token if it is about to expire. Do nothing for other types of authentication."""
+        if self._oauth2_refresh_at is None:
+            return
+
+        with self._oauth2_lock:
+            if time.monotonic() >= self._oauth2_refresh_at:
+                LOGGER.debug("OAuth2 token is about to expire; requesting a new one")
+                self._fetch_token()
 
     @property
     def user_agent(self):
@@ -228,7 +277,8 @@ class Client:  # pylint: disable=too-many-instance-attributes
         Returns:
             A requests.Response object received as a response
         """
-        result = self._session.head(url, headers=headers, params=params)
+        self._ensure_token()
+        result = self._session.head(url, headers=headers, params=params, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
@@ -245,7 +295,8 @@ class Client:  # pylint: disable=too-many-instance-attributes
         Returns:
             A requests.Response object received as a response
         """
-        result = self._session.get(url, headers=headers, params=params)
+        self._ensure_token()
+        result = self._session.get(url, headers=headers, params=params, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
@@ -262,7 +313,8 @@ class Client:  # pylint: disable=too-many-instance-attributes
         Returns:
             A requests.Response object received as a response
         """
-        result = self._session.post(url, json=data, headers=headers)
+        self._ensure_token()
+        result = self._session.post(url, json=data, headers=headers, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
@@ -279,7 +331,8 @@ class Client:  # pylint: disable=too-many-instance-attributes
         Returns:
             A requests.Response object received as a response
         """
-        result = self._session.put(url, json=data, headers=headers)
+        self._ensure_token()
+        result = self._session.put(url, json=data, headers=headers, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 
@@ -296,7 +349,8 @@ class Client:  # pylint: disable=too-many-instance-attributes
         Returns:
             A requests.Response object received as a response
         """
-        result = self._session.delete(url, json=data, headers=headers)
+        self._ensure_token()
+        result = self._session.delete(url, json=data, headers=headers, timeout=self._timeout)
         # Raise an exception if the return code is in an error range
         result.raise_for_status()
 

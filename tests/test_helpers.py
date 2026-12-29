@@ -11,7 +11,7 @@ import requests
 import responses
 from testtools import TestCase
 
-from cert_manager._helpers import paginate, traffic_log
+from cert_manager._helpers import paginate, redact, traffic_log
 
 
 class TestPaginate(TestCase):
@@ -213,3 +213,19 @@ class TestTrafficLog(TestCase):
 
         # Make sure the proper exception is raised
         self.assertRaisesRegex(Exception, err_msg, self.bad_param_function, url=self.test_url)
+
+
+class TestRedact(TestCase):
+    """Tests for the cert_manager._helpers.redact function."""
+
+    def test_nested(self):
+        """Mask sensitive values at any depth, regardless of case, without changing the original."""
+        data = {"login": "bob", "Password": "hunter2", "items": [{"client_secret": "abc", "id": 1}]}
+
+        self.assertEqual(redact(data), {"login": "bob", "Password": "***", "items": [{"client_secret": "***", "id": 1}]})
+        self.assertEqual(data["Password"], "hunter2")
+
+    def test_other_types(self):
+        """Return anything that is not a dictionary or list unchanged."""
+        for value in ("", None, "text"):
+            self.assertEqual(redact(value), value)
